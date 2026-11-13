@@ -1,0 +1,75 @@
+# dns-tunnel-allowlist.txt
+# Domains that the DNS tunnel rules and Lua scripts ignore.
+#
+# One domain per line. A domain also covers all of its subdomains:
+#   azure.com  covers  azure.com, x.azure.com, a.b.westeurope.cloudapp.azure.com
+#              but not notazure.com or azure.com.evil.net
+# "*.azure.com" and ".azure.com" are accepted and mean the same as "azure.com".
+# Text after # is ignored.
+#
+# Safety rule: a DNS tunnel needs its own authoritative DNS server. Only list domains
+# whose DNS servers are run by the provider, where customers cannot delegate subdomains
+# to their own name servers. Never list dynamic DNS or free subdomain services
+# (duckdns.org, no-ip.*, ddns.net, ngrok.io, afraid.org ...): tunnels use them.
+#
+# Suricata reads this file when rules load. After editing, reload the rules:
+#   suricatasc -c reload-rules      (or: kill -USR2 $(pidof suricata))
+
+# ---- Microsoft / Azure -------------------------------------------------------
+azure.com
+azure.net
+azureedge.net
+azurefd.net
+azurewebsites.net
+azure-api.net
+windows.net
+windowsupdate.com
+microsoft.com
+microsoftonline.com
+msedge.net
+msftncsi.com
+office.com
+office.net
+office365.com
+outlook.com
+live.com
+trafficmanager.net
+cloudapp.net
+
+# ---- Security products (they put file hashes and URLs into DNS lookups) ----
+sophosxl.net
+mcafee.com
+trendmicro.com
+e5.sk
+kaspersky-labs.com
+
+# ---- Mail blocklists (mail servers query these all the time) --------------
+spamhaus.org
+spamhaus.net
+surbl.org
+uribl.com
+spamcop.net
+barracudacentral.org
+
+# ---- Large CDNs and clouds ---------------------------------------------------
+akamaiedge.net
+akamai.net
+akadns.net
+edgekey.net
+edgesuite.net
+cloudfront.net
+amazonaws.com
+googleapis.com
+googleusercontent.com
+googlevideo.com
+gvt1.com
+gstatic.com
+1e100.net
+apple.com
+icloud.com
+aaplimg.com
+fastly.net
+
+# ---- Your own domains --------------------------------------------------------
+# Add your organisation's public and internal (Active Directory) domains here, e.g.
+# corp.example.com
