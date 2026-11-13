@@ -4,22 +4,22 @@
 #   icmp_anomaly.lua       the engine: analyses each ICMP packet once
 #   icmp_anomaly_tag.lua   light reader used by most alerting rules
 # Suricata 7.0.3+ only:  security: lua: allow-rules: true
-# Section 5 needs these address groups in suricata.yaml (vars: address-groups:):
-#   ICMP_GATEWAYS: "[10.0.0.1,10.0.1.1]"   routers allowed to send ICMP redirects
-#   IPV6_ROUTERS:  "[fe80::1]"              routers allowed to send IPv6 RA / redirects
+# Uses only the standard $HOME_NET / $EXTERNAL_NET variables; no extra address groups.
 #
 # How it works
 #   Rule 9200000 (keep it first) runs the engine on every ICMP packet. The verdict goes to
 #   flowvar icmp_anom and flowint icmp_score, which Suricata prints in the eve alert
 #   "metadata", e.g.
 #     s=100 t=/ptunnel/reply_mismatch/inner_ssh/tunnel_like/ tool=ptunnel tgt=192.0.2.10:22 ...
-#   No payload is stored anywhere.
+#   The scripts store no payload. Packets are logged only by the watch / knock / callback
+#   rules, as normal alerts (enable payload-printable in the eve alert output).
 #   The text in [brackets] in a rule msg is its condition: a tag, "a|b" for any of them,
 #   "err_*" for a prefix, or "score>=N". Each alert is one anomaly family; the exact tags
 #   are in the metadata.
-#   Rules that use the full engine (ICMP errors, xbits rules) reuse the cached verdict when
-#   it exists and analyse the packet themselves when it does not (Suricata gives ICMPv4
-#   errors no flow to cache in, and xbits rules may run before rule 9200000).
+#   Rules that use the full engine (ICMPv4 errors, xbits/flowbits rules, ICMPv6 errors)
+#   reuse the cached verdict when it exists and analyse the packet themselves when it does
+#   not (Suricata gives ICMPv4 errors no flow, and rules that set xbits/flowbits run before
+#   rule 9200000). Never add xbits/flowbits to a rule that uses icmp_anomaly_tag.lua.
 #
 # Thresholds: most rules alert once per source per 10 minutes; the metadata of that alert
 # shows what was seen. Feeder rules ("noalert") only set xbits.
@@ -38,12 +38,35 @@ alert icmp any any -> any any (msg:"LOCAL ICMP-ANOM [reply_mismatch] echo reply 
 alert icmp any any -> any any (msg:"LOCAL ICMP-ANOM [inner_*|file_magic] protocol or file carried inside ICMP"; dsize:>3; lua:icmp_anomaly_tag.lua; threshold:type limit, track by_src, count 1, seconds 600; classtype:trojan-activity; priority:1; sid:9200004; rev:3;)
 alert icmp any any -> any any (msg:"LOCAL ICMP-ANOM [high_entropy] encrypted or compressed data in ICMP"; dsize:>63; lua:icmp_anomaly_tag.lua; threshold:type both, track by_src, count 3, seconds 120; classtype:policy-violation; priority:2; sid:9200005; rev:3;)
 alert icmp any any -> any any (msg:"LOCAL ICMP-ANOM [base64|hex|ping_pattern|fixed_header] encoded, hidden or framed data in ICMP"; dsize:>7; lua:icmp_anomaly_tag.lua; threshold:type limit, track by_src, count 1, seconds 600; classtype:policy-violation; priority:2; sid:9200015; rev:3;)
+# Watch: once a tunnel tool, shell, carried protocol/file or encoded data is seen in an ICMP
+# session, its next mostly-printable packets (20 per side per 10 min) are logged as alerts,
+# so the readable payload (payload_printable) of the session is in eve - e.g. the commands
+# and output of an ICMP shell. Encrypted packets are skipped. The feeder must run the full
+# engine: rules that set flowbits run before 9200000 (reading flowbits is fine).
+alert icmp any any -> any any (msg:"LOCAL ICMP-ANOM [ptunnel|hans|inner_ip|pingtunnel|shell|inner_*|file_magic|base64|hex] feeder watch ICMP session"; dsize:>3; lua:icmp_anomaly.lua; flowbits:set,icmp.watch; noalert; sid:9200016; rev:1;)
+alert icmp any any -> any any (msg:"LOCAL ICMP-ANOM [readable] watched ICMP session data"; flowbits:isset,icmp.watch; dsize:>0; lua:icmp_anomaly_tag.lua; threshold:type limit, track by_src, count 20, seconds 600; classtype:trojan-activity; priority:2; sid:9200009; rev:1;)
 alert icmp any any -> any any (msg:"LOCAL ICMP-ANOM [os_mismatch|echo_code] crafted ping"; lua:icmp_anomaly_tag.lua; threshold:type limit, track by_src, count 1, seconds 3600; classtype:bad-unknown; priority:3; sid:9200006; rev:3;)
 alert icmp any any -> any any (msg:"LOCAL ICMP-ANOM [size_variance|seq_anomaly|one_way|reply_unsolicited|volume] abnormal echo session"; dsize:>0; lua:icmp_anomaly_tag.lua; threshold:type limit, track by_src, count 1, seconds 600; classtype:policy-violation; priority:2; sid:9200007; rev:3;)
 alert icmp any any -> any any (msg:"LOCAL ICMP-ANOM [obsolete_type|unassigned_type|bad_code|type_data|ts_values] unusual ICMP type or code"; lua:icmp_anomaly_tag.lua; threshold:type limit, track by_src, count 1, seconds 600; classtype:bad-unknown; priority:2; sid:9200008; rev:3;)
-alert icmpv4 any any -> any any (msg:"LOCAL ICMP-ANOM [err_*|pmtu_*|redirect_offlink|bad_code|obsolete_type] forged or abnormal ICMP unreachable / redirect"; itype:2<>6; lua:icmp_anomaly.lua; threshold:type limit, track by_src, count 1, seconds 600; classtype:bad-unknown; priority:2; sid:9200009; rev:3;)
-alert icmpv4 any any -> any any (msg:"LOCAL ICMP-ANOM [err_*|bad_code] forged or abnormal ICMP time-exceeded / parameter problem"; itype:10<>13; lua:icmp_anomaly.lua; threshold:type limit, track by_src, count 1, seconds 600; classtype:bad-unknown; priority:2; sid:9200010; rev:3;)
-alert icmpv6 any any -> any any (msg:"LOCAL ICMP-ANOM [err_*|pmtu_*] forged or abnormal ICMPv6 error"; itype:<5; lua:icmp_anomaly.lua; threshold:type limit, track by_src, count 1, seconds 600; classtype:bad-unknown; priority:2; sid:9200011; rev:3;)
+# ICMPv4 errors and redirects reach the rules without a flow, so no verdict can be attached
+# to their alerts; one rule per anomaly makes the SID itself say what was found.
+# Counted per receiver (the victim): forged errors usually carry spoofed sources.
+alert icmpv4 any any -> any any (msg:"LOCAL ICMP-ANOM [err_forged] ICMP unreachable quotes a packet the receiver did not send"; itype:3; lua:icmp_anomaly.lua; threshold:type limit, track by_dst, count 1, seconds 600; classtype:bad-unknown; priority:2; sid:9200040; rev:5;)
+alert icmpv4 any any -> any any (msg:"LOCAL ICMP-ANOM [err_noip] ICMP unreachable without a quoted IP header"; itype:3; lua:icmp_anomaly.lua; threshold:type limit, track by_dst, count 1, seconds 600; classtype:bad-unknown; priority:2; sid:9200041; rev:5;)
+alert icmpv4 any any -> any any (msg:"LOCAL ICMP-ANOM [err_oversize|err_extra_data] data appended to ICMP unreachable"; itype:3; lua:icmp_anomaly.lua; threshold:type limit, track by_dst, count 1, seconds 600; classtype:policy-violation; priority:2; sid:9200042; rev:5;)
+alert icmpv4 any any -> any any (msg:"LOCAL ICMP-ANOM [err_about_err] ICMP error about an ICMP error (RFC 1122 forbids)"; itype:3; lua:icmp_anomaly.lua; threshold:type limit, track by_dst, count 1, seconds 600; classtype:bad-unknown; priority:3; sid:9200043; rev:5;)
+alert icmpv4 any any -> any any (msg:"LOCAL ICMP-ANOM [pmtu_nodf|pmtu_low] forged fragmentation-needed (no DF or tiny MTU)"; itype:3; lua:icmp_anomaly.lua; threshold:type limit, track by_dst, count 1, seconds 600; classtype:attempted-dos; priority:2; sid:9200044; rev:5;)
+alert icmpv4 any any -> any any (msg:"LOCAL ICMP-ANOM [err_code_proto] unreachable code does not fit the quoted protocol"; itype:3; lua:icmp_anomaly.lua; threshold:type limit, track by_dst, count 1, seconds 600; classtype:bad-unknown; priority:3; sid:9200045; rev:5;)
+alert icmpv4 any any -> any any (msg:"LOCAL ICMP-ANOM [err_dns_tunnel] ICMP unreachable quoting a tunnel-like DNS query"; itype:3; lua:icmp_anomaly.lua; threshold:type limit, track by_dst, count 1, seconds 600; classtype:trojan-activity; priority:2; sid:9200046; rev:5;)
+alert icmpv4 any any -> any any (msg:"LOCAL ICMP-ANOM [err_ttl] time-exceeded quoting TTL above 1 (forged)"; itype:11; lua:icmp_anomaly.lua; threshold:type limit, track by_dst, count 1, seconds 600; classtype:bad-unknown; priority:2; sid:9200047; rev:5;)
+alert icmpv4 any any -> any any (msg:"LOCAL ICMP-ANOM [err_forged|err_noip|err_oversize|err_extra_data|err_about_err] forged or abused ICMP time-exceeded"; itype:11; lua:icmp_anomaly.lua; threshold:type limit, track by_dst, count 1, seconds 600; classtype:bad-unknown; priority:2; sid:9200048; rev:5;)
+alert icmpv4 any any -> any any (msg:"LOCAL ICMP-ANOM [redirect_ttl] ICMP redirect that crossed a router (spoofed from afar)"; itype:5; lua:icmp_anomaly.lua; threshold:type limit, track by_dst, count 1, seconds 600; classtype:bad-unknown; priority:1; sid:9200049; rev:5;)
+alert icmpv4 any any -> any any (msg:"LOCAL ICMP-ANOM [redirect_gw_bogus] ICMP redirect to a bogus gateway"; itype:5; lua:icmp_anomaly.lua; threshold:type limit, track by_dst, count 1, seconds 600; classtype:bad-unknown; priority:1; sid:9200050; rev:5;)
+alert icmpv4 any any -> any any (msg:"LOCAL ICMP-ANOM [redirect_offlink] ICMP redirect to an off-link gateway"; itype:5; lua:icmp_anomaly.lua; threshold:type limit, track by_dst, count 1, seconds 600; classtype:bad-unknown; priority:1; sid:9200051; rev:5;)
+alert icmpv4 any any -> any any (msg:"LOCAL ICMP-ANOM [err_forged|err_noip|err_oversize|err_extra_data] forged ICMP redirect (quoted packet not sent by receiver)"; itype:5; lua:icmp_anomaly.lua; threshold:type limit, track by_dst, count 1, seconds 600; classtype:bad-unknown; priority:1; sid:9200052; rev:5;)
+alert icmpv4 any any -> any any (msg:"LOCAL ICMP-ANOM [err_*] forged or abused ICMP parameter-problem"; itype:12; lua:icmp_anomaly.lua; threshold:type limit, track by_dst, count 1, seconds 600; classtype:bad-unknown; priority:2; sid:9200053; rev:5;)
+alert icmpv4 any any -> any any (msg:"LOCAL ICMP-ANOM [err_*] forged or abused ICMP source quench (deprecated type)"; itype:4; lua:icmp_anomaly.lua; threshold:type limit, track by_dst, count 1, seconds 600; classtype:bad-unknown; priority:2; sid:9200054; rev:5;)
+alert icmpv6 any any -> any any (msg:"LOCAL ICMP-ANOM [err_*|pmtu_*] forged or abnormal ICMPv6 error (tags in metadata)"; itype:<5; lua:icmp_anomaly.lua; threshold:type limit, track by_src, count 1, seconds 600; classtype:bad-unknown; priority:2; sid:9200011; rev:3;)
 alert icmpv6 any any -> any any (msg:"LOCAL ICMP-ANOM [ndp_hlim|mld_hlim|ndp_covert] spoofed or abused neighbour discovery / MLD"; itype:129<>144; lua:icmp_anomaly_tag.lua; threshold:type limit, track by_src, count 1, seconds 600; classtype:bad-unknown; priority:1; sid:9200012; rev:3;)
 alert icmp any any -> any any (msg:"LOCAL ICMP-ANOM [score>=70] high ICMP anomaly score"; lua:icmp_anomaly_tag.lua; threshold:type limit, track by_src, count 1, seconds 300; classtype:trojan-activity; priority:1; sid:9200013; rev:3;)
 alert icmp any any -> any any (msg:"LOCAL ICMP-ANOM [score>=40] medium ICMP anomaly score"; lua:icmp_anomaly_tag.lua; threshold:type limit, track by_src, count 1, seconds 600; classtype:bad-unknown; priority:2; sid:9200014; rev:3;)
@@ -56,6 +79,14 @@ alert icmp any any -> any any (msg:"LOCAL ICMP-ANOM sustained large echo replies
 alert icmp any any -> any any (msg:"LOCAL ICMP-ANOM high echo request rate from one host"; itype:8; threshold:type both, track by_src, count 300, seconds 60; classtype:policy-violation; priority:3; sid:9200082; rev:3;)
 alert icmp any any -> any any (msg:"LOCAL ICMP-ANOM ICMP flood to one host"; threshold:type both, track by_dst, count 2000, seconds 10; classtype:attempted-dos; priority:2; sid:9200083; rev:3;)
 alert icmp any any -> any any (msg:"LOCAL ICMP-ANOM echo requests without data (scanner ping sweep, nmap -PE, masscan)"; itype:8; dsize:0; threshold:type both, track by_src, count 20, seconds 60; classtype:attempted-recon; priority:3; sid:9200084; rev:3;)
+# What the errors an internal host RECEIVES say about that host. Real errors carry the
+# flow_id of the connection they answer, so Splunk can show which connections failed.
+alert icmpv4 any any -> $HOME_NET any (msg:"LOCAL ICMP-ANOM internal host gets many port-unreachables (UDP scanning, failing tunnel or C2)"; itype:3; icode:3; threshold:type both, track by_dst, count 50, seconds 60; classtype:attempted-recon; priority:2; sid:9200076; rev:1;)
+alert icmpv4 any any -> $HOME_NET any (msg:"LOCAL ICMP-ANOM internal host repeatedly blocked by a filter (admin-prohibited) - blocked callbacks"; itype:3; icode:>8; icode:<14; threshold:type both, track by_dst, count 10, seconds 60; classtype:policy-violation; priority:2; sid:9200077; rev:1;)
+alert icmpv4 any any -> $HOME_NET any (msg:"LOCAL ICMP-ANOM internal host reaches many unreachable hosts or networks (scanning, worm)"; itype:3; icode:<2; threshold:type both, track by_dst, count 100, seconds 60; classtype:attempted-recon; priority:2; sid:9200078; rev:1;)
+alert icmpv4 $HOME_NET any -> any any (msg:"LOCAL ICMP-ANOM internal host answers many UDP probes with port-unreachable (UDP scan against it)"; itype:3; icode:3; threshold:type both, track by_src, count 100, seconds 60; classtype:attempted-recon; priority:3; sid:9200079; rev:1;)
+alert icmpv6 any any -> $HOME_NET any (msg:"LOCAL ICMP-ANOM internal host gets many ICMPv6 port-unreachables (UDP scanning, failing tunnel or C2)"; itype:1; icode:4; threshold:type both, track by_dst, count 50, seconds 60; classtype:attempted-recon; priority:2; sid:9200074; rev:1;)
+alert icmpv6 any any -> $HOME_NET any (msg:"LOCAL ICMP-ANOM internal host repeatedly blocked by a filter (ICMPv6 admin-prohibited)"; itype:1; icode:1; threshold:type both, track by_dst, count 10, seconds 60; classtype:policy-violation; priority:2; sid:9200075; rev:1;)
 alert icmpv4 any any -> any any (msg:"LOCAL ICMP-ANOM ICMP timestamp request (host discovery / clock leak)"; itype:13; threshold:type limit, track by_src, count 1, seconds 3600; classtype:attempted-recon; priority:3; sid:9200085; rev:3;)
 alert icmpv6 any any -> ff02::/16 any (msg:"LOCAL ICMP-ANOM IPv6 echo to multicast (link host discovery)"; itype:128; threshold:type both, track by_src, count 5, seconds 60; classtype:attempted-recon; priority:3; sid:9200086; rev:3;)
 alert icmpv4 any any -> any any (msg:"LOCAL ICMP-ANOM ICMPv4 bad checksum (crafted packets)"; icmpv4-csum:invalid; threshold:type limit, track by_src, count 1, seconds 600; classtype:bad-unknown; priority:3; sid:9200087; rev:3;)
@@ -65,24 +96,55 @@ alert icmpv6 any any -> any any (msg:"LOCAL ICMP-ANOM ICMPv6 bad checksum (craft
 # 3. Same host doing DNS tunnelling and ICMP tunnelling (6 h memory)
 #    The sensor must see the client -> resolver DNS leg.
 #######################################################################
-alert dns any any -> any any (msg:"LOCAL ICMP-ANOM feeder DNS long label"; dns.query; pcre:"/^[^.]{40,}\./"; xbits:set,tun.dns,track ip_src,expire 21600; noalert; sid:9200090; rev:3;)
-alert dns any any -> any any (msg:"LOCAL ICMP-ANOM feeder DNS many long labels"; dns.query; pcre:"/^(?:[^.]{20,}\.){3,}/"; xbits:set,tun.dns,track ip_src,expire 21600; noalert; sid:9200091; rev:3;)
+alert dns any any -> any any (msg:"LOCAL ICMP-ANOM feeder DNS long label"; flow:to_server; dns.query; pcre:"/^[^.]{40,}\./"; xbits:set,tun.dns,track ip_src,expire 21600; noalert; sid:9200090; rev:4;)
+alert dns any any -> any any (msg:"LOCAL ICMP-ANOM feeder DNS many long labels"; flow:to_server; dns.query; pcre:"/^(?:[^.]{20,}\.){3,}/"; xbits:set,tun.dns,track ip_src,expire 21600; noalert; sid:9200091; rev:4;)
 alert icmp any any -> any any (msg:"LOCAL ICMP-ANOM [tunnel_like] feeder ICMP tunnel host"; dsize:>0; lua:icmp_anomaly.lua; xbits:set,tun.icmp,track ip_src,expire 21600; noalert; sid:9200092; rev:3;)
 alert icmp any any -> any any (msg:"LOCAL ICMP-ANOM [tunnel_like] host with DNS tunnel signs now tunnels over ICMP"; dsize:>0; xbits:isset,tun.dns,track ip_src; lua:icmp_anomaly.lua; threshold:type limit, track by_src, count 1, seconds 3600; classtype:trojan-activity; priority:1; sid:9200093; rev:3;)
-alert dns any any -> any any (msg:"LOCAL ICMP-ANOM host with ICMP tunnel signs now sends long DNS labels"; dns.query; xbits:isset,tun.icmp,track ip_src; pcre:"/^[^.]{40,}\./"; threshold:type limit, track by_src, count 1, seconds 3600; classtype:trojan-activity; priority:1; sid:9200094; rev:3;)
+alert dns any any -> any any (msg:"LOCAL ICMP-ANOM host with ICMP tunnel signs now sends long DNS labels"; flow:to_server; dns.query; xbits:isset,tun.icmp,track ip_src; pcre:"/^[^.]{40,}\./"; threshold:type limit, track by_src, count 1, seconds 3600; classtype:trojan-activity; priority:1; sid:9200094; rev:4;)
 
 #######################################################################
 # 4. ICMP knock -> connect-back (magic-packet backdoors such as BPFDoor)
+#    Chain: 9200100 knock (logged once per target per 2 min, with payload and verdict)
+#        -> 9200101/102 callback (first packet of the outbound connection)
+#        -> 9200103/104 first data packets of that connection, both directions
 #######################################################################
-alert icmp $EXTERNAL_NET any -> $HOME_NET any (msg:"LOCAL ICMP-ANOM [nonstock] feeder external odd echo to internal host"; itype:8; dsize:>7; lua:icmp_anomaly.lua; xbits:set,icmp.knock,track ip_dst,expire 120; noalert; sid:9200100; rev:3;)
-alert tcp $HOME_NET any -> $EXTERNAL_NET any (msg:"LOCAL ICMP-ANOM outbound TCP within 2 min of an odd inbound ping"; flow:to_server; flags:S,12; xbits:isset,icmp.knock,track ip_src; xbits:unset,icmp.knock,track ip_src; classtype:trojan-activity; priority:2; sid:9200101; rev:3;)
-alert udp $HOME_NET any -> $EXTERNAL_NET ![53,123] (msg:"LOCAL ICMP-ANOM outbound UDP within 2 min of an odd inbound ping"; xbits:isset,icmp.knock,track ip_src; xbits:unset,icmp.knock,track ip_src; classtype:trojan-activity; priority:2; sid:9200102; rev:3;)
+alert icmp $EXTERNAL_NET any -> $HOME_NET any (msg:"LOCAL ICMP-ANOM [nonstock] knock - odd echo from outside to internal host"; itype:8; dsize:>7; lua:icmp_anomaly.lua; xbits:set,icmp.knock,track ip_dst,expire 120; xbits:set,icmp.knockpair,track ip_pair,expire 120; threshold:type limit, track by_dst, count 1, seconds 120; classtype:misc-activity; priority:3; sid:9200100; rev:5;)
+alert tcp $HOME_NET any -> $EXTERNAL_NET any (msg:"LOCAL ICMP-ANOM callback - outbound TCP within 2 min of a knock"; flow:to_server; flags:S,12; xbits:isset,icmp.knock,track ip_src; xbits:unset,icmp.knock,track ip_src; flowbits:set,icmp.callback; classtype:trojan-activity; priority:2; sid:9200101; rev:4;)
+alert udp $HOME_NET any -> $EXTERNAL_NET ![53,123] (msg:"LOCAL ICMP-ANOM callback - outbound UDP within 2 min of a knock"; xbits:isset,icmp.knock,track ip_src; xbits:unset,icmp.knock,track ip_src; flowbits:set,icmp.callback; classtype:trojan-activity; priority:2; sid:9200102; rev:4;)
+# Strongest cases: the knocked host connects back to the knocker itself (reverse shell), or
+# the knocker connects in to the knocked host (bind shell / port opened by the knock).
+alert tcp $HOME_NET any -> $EXTERNAL_NET any (msg:"LOCAL ICMP-ANOM callback to the knocker itself (reverse shell)"; flow:to_server; flags:S,12; xbits:isset,icmp.knockpair,track ip_pair; flowbits:set,icmp.callback; classtype:trojan-activity; priority:1; sid:9200105; rev:1;)
+alert udp $HOME_NET any -> $EXTERNAL_NET any (msg:"LOCAL ICMP-ANOM UDP to the knocker itself after a knock"; xbits:isset,icmp.knockpair,track ip_pair; flowbits:set,icmp.callback; threshold:type limit, track by_src, count 1, seconds 120; classtype:trojan-activity; priority:1; sid:9200107; rev:1;)
+alert tcp $EXTERNAL_NET any -> $HOME_NET any (msg:"LOCAL ICMP-ANOM knocker connects in to the knocked host (bind shell / port redirect)"; flow:to_server; flags:S,12; xbits:isset,icmp.knockpair,track ip_pair; flowbits:set,icmp.callback; classtype:trojan-activity; priority:1; sid:9200106; rev:1;)
+# The callback connection is marked with flowbit icmp.callback; its first 10 data packets
+# in each direction are logged as alerts, so eve shows the readable payload
+# (payload_printable) with the same flow_id as the callback alert.
+alert ip $HOME_NET any -> $EXTERNAL_NET any (msg:"LOCAL ICMP-ANOM callback session data out"; flow:established; flowbits:isset,icmp.callback; dsize:>0; threshold:type limit, track by_src, count 10, seconds 600; classtype:trojan-activity; priority:2; sid:9200103; rev:1;)
+alert ip $EXTERNAL_NET any -> $HOME_NET any (msg:"LOCAL ICMP-ANOM callback session data in"; flow:established; flowbits:isset,icmp.callback; dsize:>0; threshold:type limit, track by_dst, count 10, seconds 600; classtype:trojan-activity; priority:2; sid:9200104; rev:1;)
 
 #######################################################################
-# 5. Rogue routers / ICMP man-in-the-middle
+# 5. Rogue routers / ICMP man-in-the-middle (no address lists needed)
 #######################################################################
-alert icmpv4 !$ICMP_GATEWAYS any -> $HOME_NET any (msg:"LOCAL ICMP-ANOM ICMP redirect from a host that is not a gateway"; itype:5; classtype:bad-unknown; priority:1; sid:9200110; rev:3;)
-alert icmpv4 any any -> any any (msg:"LOCAL ICMP-ANOM ICMP router advertisement (IRDP)"; itype:9; threshold:type limit, track by_src, count 1, seconds 3600; classtype:bad-unknown; priority:2; sid:9200111; rev:3;)
-alert icmpv6 !$IPV6_ROUTERS any -> any any (msg:"LOCAL ICMP-ANOM IPv6 Router Advertisement from unknown router"; itype:134; threshold:type limit, track by_src, count 1, seconds 600; classtype:bad-unknown; priority:1; sid:9200112; rev:3;)
-alert icmpv6 any any -> any any (msg:"LOCAL ICMP-ANOM IPv6 Router Advertisement flood"; itype:134; threshold:type both, track by_dst, count 50, seconds 10; classtype:attempted-dos; priority:2; sid:9200113; rev:3;)
-alert icmpv6 !$IPV6_ROUTERS any -> any any (msg:"LOCAL ICMP-ANOM IPv6 redirect from a host that is not a router"; itype:137; threshold:type limit, track by_src, count 1, seconds 600; classtype:bad-unknown; priority:1; sid:9200114; rev:3;)
+# Redirects are only valid from the first-hop router on the same link, so one arriving
+# from outside your network is always forged.
+alert icmpv4 $EXTERNAL_NET any -> $HOME_NET any (msg:"LOCAL ICMP-ANOM ICMP redirect from outside the network"; itype:5; threshold:type limit, track by_src, count 1, seconds 600; classtype:bad-unknown; priority:1; sid:9200110; rev:4;)
+alert icmpv4 any any -> any any (msg:"LOCAL ICMP-ANOM ICMP router advertisement (IRDP)"; itype:9; threshold:type limit, track by_src, count 1, seconds 3600; classtype:bad-unknown; priority:2; sid:9200111; rev:4;)
+# RA/redirect from a non link-local source, or an RA stuffed with prefixes (flood tools)
+alert icmpv6 any any -> any any (msg:"LOCAL ICMP-ANOM [router_src|ra_flood_opts] spoofed or abused IPv6 router message"; itype:133<>138; lua:icmp_anomaly_tag.lua; threshold:type limit, track by_src, count 1, seconds 600; classtype:bad-unknown; priority:1; sid:9200112; rev:4;)
+alert icmpv6 any any -> any any (msg:"LOCAL ICMP-ANOM IPv6 Router Advertisement flood"; itype:134; threshold:type both, track by_dst, count 50, seconds 10; classtype:attempted-dos; priority:2; sid:9200113; rev:4;)
+# neighbour cache exhaustion / NDP spoofing (the IPv6 versions of ARP floods and ARP spoofing)
+alert icmpv6 any any -> any any (msg:"LOCAL ICMP-ANOM IPv6 neighbour solicitation flood"; itype:135; threshold:type both, track by_src, count 200, seconds 10; classtype:attempted-dos; priority:2; sid:9200114; rev:4;)
+alert icmpv6 any any -> ff02::1 any (msg:"LOCAL ICMP-ANOM IPv6 unsolicited neighbour advertisement flood (cache poisoning)"; itype:136; threshold:type both, track by_rule, count 50, seconds 10; classtype:bad-unknown; priority:2; sid:9200115; rev:5;)
+# spoofing tools use a new random source per packet, so also count network-wide
+alert icmpv6 any any -> any any (msg:"LOCAL ICMP-ANOM network-wide IPv6 neighbour solicitation flood (spoofed sources)"; itype:135; threshold:type both, track by_rule, count 1000, seconds 10; classtype:attempted-dos; priority:2; sid:9200119; rev:1;)
+# The same IPv6 address (neighbour advertisement) or router (router advertisement) answering
+# from a different MAC within an hour: NDP spoofing / rogue router impersonation.
+alert icmpv6 any any -> any any (msg:"LOCAL ICMP-ANOM [ndp_mac_change] IPv6 address or router now answered by another MAC (NDP spoofing)"; itype:133<>137; lua:icmp_anomaly_tag.lua; threshold:type limit, track by_src, count 1, seconds 600; classtype:bad-unknown; priority:1; sid:9200120; rev:1;)
+# Inventory: one low-priority alert per sender per day. Splunk builds the list of known
+# routers / redirect senders from these and flags new ones (README 5.11), so no router
+# list is kept in suricata.yaml. For RAs the verdict in the metadata adds the router's MAC
+# (mac=), the prefix (pfx=) and DNS server (dns6=) it announces. ICMPv4 redirects have no
+# flow, so their inventory alert carries only the sender.
+alert icmpv4 any any -> any any (msg:"LOCAL ICMP-ANOM inventory ICMP redirect sender"; itype:5; threshold:type limit, track by_src, count 1, seconds 86400; classtype:misc-activity; priority:4; sid:9200116; rev:4;)
+alert icmpv6 any any -> any any (msg:"LOCAL ICMP-ANOM inventory IPv6 router advertisement sender"; itype:134; threshold:type limit, track by_src, count 1, seconds 86400; classtype:misc-activity; priority:4; sid:9200117; rev:4;)
+alert icmpv6 any any -> any any (msg:"LOCAL ICMP-ANOM inventory IPv6 redirect sender"; itype:137; threshold:type limit, track by_src, count 1, seconds 86400; classtype:misc-activity; priority:4; sid:9200118; rev:4;)

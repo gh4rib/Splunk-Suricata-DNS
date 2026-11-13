@@ -32,6 +32,8 @@ local VOLUME_BYTES = 1000000   -- echo payload bytes per flow before "volume"
 local DEEP_EVERY   = 10        -- in echo sessions above DEEP_AFTER packets, check the
 local DEEP_AFTER   = 200       -- payload content of every 10th packet only (behaviour,
                                -- reply matching and counters still see every packet)
+local MAC_WINDOW   = 3600      -- seconds: same IPv6 address / router with another MAC = spoof
+local MAC_MAX      = 20000     -- addresses remembered per worker thread
 local PPS_BUDGET   = 5000      -- per worker thread: above this many ICMP packets in one
                                -- second (a flood) the content check is skipped for the rest
                                -- of that second; header and behaviour checks continue
@@ -54,6 +56,11 @@ local W = {
     err_forged = 40, err_noip = 40, err_oversize = 35, err_extra_data = 30,
     err_about_err = 30, err_ttl = 25, pmtu_nodf = 30, pmtu_low = 25,
     err_code_proto = 15, err_dns_tunnel = 35, redirect_offlink = 30,
+    redirect_ttl = 30, redirect_gw_bogus = 30,
+    -- IPv6 router messages
+    router_src = 40, ra_flood_opts = 30, ra_lifetime0 = 10,
+    ndp_mac_change = 40,
+    readable = 0,          -- marker only: mostly printable data (used by the watch rule)
     -- ICMPv6 neighbour discovery / MLD
     ndp_hlim = 40, mld_hlim = 25, ndp_covert = 30, nodeinfo = 15,
 }
@@ -356,11 +363,13 @@ end
 
 ------------------------------------------------------------------------ analysis
 local OVER_BUDGET, budget_sec, budget_n = false, 0, 0
+local NDP_MAC, NDP_N = {}, 0           -- IPv6 address -> { mac, last seen }  (per worker)
 local V4_CODES = { [0] = 0, [3] = 15, [4] = 0, [5] = 3, [8] = 0, [10] = 0, [11] = 1, [12] = 2,
                    [13] = 0, [14] = 0, [15] = 0, [16] = 0, [17] = 0, [18] = 0, [42] = 0, [43] = 4 }
 local V4_OBSOLETE = { [4] = true, [6] = true, [15] = true, [16] = true, [17] = true, [18] = true }
 for t = 30, 40 do V4_OBSOLETE[t] = true end   -- traceroute, IPv6 where-are-you, photuris ...
 local V4_ERR = { [3] = true, [4] = true, [5] = true, [11] = true, [12] = true }
+local REDIRECT_TTL = { [255] = true, [128] = true, [64] = true, [60] = true, [32] = true }
 
 local function v4_unassigned(t)
     return t == 1 or t == 2 or t == 7 or (t >= 19 and t <= 29) or t == 41 or t >= 44
@@ -392,7 +401,7 @@ local function analyse(pk, ipver, src, dst, itype, icode, now, st, pend)
             local scan = sub(pl, 1, SCAN_MAX)
             local win = is_windows(pl)
             local unx = (not win) and is_unix(pl)
-            if win or unx or n <= 16 or is_fill(pl, 1)
+            if win or unx or n == 8 or n == 16 or is_fill(pl, 1)      -- 8/16 = bare timeval
                or (n >= 24 and is_fill(pl, 17))                      -- timestamp + fill
                or (n >= 16 and period_from(pl, 1, 4)) then           -- device pattern (0xABCD)
                 stock = true
@@ -408,6 +417,8 @@ local function analyse(pk, ipver, src, dst, itype, icode, now, st, pend)
                 tag("nonstock")
                 local ent, pr, hist = byte_stats(scan)
                 info.ent = fmt("%.2f", ent)
+                -- mostly printable: worth logging in a watched session (no score)
+                if pr >= 0.6 then tag("readable") end
                 local data_at                                    -- where tunnelled data starts
                 local first = U32(pl, 1)
                 if (first == 0xD5200880 or first == 0xDEADC0DE) and n >= 28 then
@@ -602,6 +613,15 @@ local function analyse(pk, ipver, src, dst, itype, icode, now, st, pend)
                 local g1, g2 = gw:match("^(%d+)%.(%d+)%.")
                 local d1, d2 = dst:match("^(%d+)%.(%d+)%.")
                 if g1 ~= d1 or g2 ~= d2 then tag("redirect_offlink") end
+                -- the new gateway must be a normal unicast host other than the receiver
+                local a = tonumber(g1) or 0
+                if gw == "0.0.0.0" or gw == "255.255.255.255" or a == 127 or a >= 224
+                   or gw == dst then
+                    tag("redirect_gw_bogus")
+                end
+                -- only the first-hop router may send a redirect, so its TTL is still the
+                -- sender's initial value; anything else crossed a router (spoofed remotely)
+                if ttl and not REDIRECT_TTL[ttl] then tag("redirect_ttl") end
             end
         end
         if not v6 and V4_CODES[itype] and icode > V4_CODES[itype] then tag("bad_code") end
@@ -637,6 +657,32 @@ local function analyse(pk, ipver, src, dst, itype, icode, now, st, pend)
         end
         if itype >= 133 and itype <= 137 then
             if ttl and ttl ~= 255 then tag("ndp_hlim") end
+            -- RFC 4861: router advertisements and redirects come from a link-local address
+            if (itype == 134 or itype == 137) and not src:find("^fe[89ab]") then
+                tag("router_src")
+            end
+            if itype == 134 then
+                local life = h and U16(pk, h + 6) or nil
+                if life == 0 then tag("ra_lifetime0") end
+                -- options start after reachable time + retrans timer (8 bytes)
+                local o, nopt, npfx = 9, 0, 0
+                while o + 1 <= n do
+                    local ot, ol = byte(pl, o), byte(pl, o + 1)
+                    if ol == 0 then tag("ndp_covert"); break end
+                    nopt = nopt + 1
+                    if ot == 3 then
+                        npfx = npfx + 1
+                        if npfx == 1 and o + 31 <= n then
+                            info.pfx = (IP6(pl, o + 16) or "?") .. "/" .. byte(pl, o + 2)
+                        end
+                    elseif ot == 25 and not info.dns6 and o + 23 <= n then
+                        info.dns6 = IP6(pl, o + 8)          -- RDNSS: DNS server pushed by RA
+                    end
+                    o = o + ol * 8
+                end
+                if npfx > 8 or nopt > 24 then tag("ra_flood_opts") end
+                info.life = life
+            end
             if itype ~= 134 and icode ~= 0 then tag("bad_code") end
             -- RS / NS / NA carry only a few small options; anything else is data
             local start, maxlen, allowed
@@ -650,6 +696,37 @@ local function analyse(pk, ipver, src, dst, itype, icode, now, st, pend)
                     local ot, ol = byte(pl, o), byte(pl, o + 1)
                     if ol == 0 or not allowed[ot] then tag("ndp_covert"); break end
                     o = o + ol * 8
+                end
+            end
+        end
+        if itype >= 133 and itype <= 137 then
+            -- link-layer address the message announces (option 1 = source, 2 = target)
+            local o = (itype == 133 and 1) or (itype == 134 and 9) or
+                      ((itype == 135 or itype == 136) and 17) or 33
+            while o + 7 <= n do
+                local ot, ol = byte(pl, o), byte(pl, o + 1)
+                if not ol or ol == 0 then break end
+                if (ot == 1 or ot == 2) and ol == 1 then
+                    info.mac = fmt("%02x:%02x:%02x:%02x:%02x:%02x", byte(pl, o + 2, o + 7))
+                    break
+                end
+                o = o + ol * 8
+            end
+            -- the same IPv6 address (NA target) or router (RA source) now with another MAC:
+            -- NDP spoofing / a rogue router impersonating the real one
+            if info.mac and (itype == 134 or itype == 136) and now then
+                local who = (itype == 136) and IP6(pl, 1) or src
+                if who then
+                    local prev = NDP_MAC[who]
+                    if prev and prev[1] ~= info.mac and now - prev[2] < MAC_WINDOW then
+                        tag("ndp_mac_change"); info.oldmac = prev[1]
+                    end
+                    if not prev then
+                        NDP_N = NDP_N + 1
+                        if NDP_N > MAC_MAX then NDP_MAC, NDP_N = {}, 1 end
+                    end
+                    NDP_MAC[who] = { info.mac, now }
+                    if itype == 136 then info.target = who end
                 end
             end
         end
@@ -674,7 +751,9 @@ local function analyse(pk, ipver, src, dst, itype, icode, now, st, pend)
         return wa > wb
     end)
     local parts = { "s=" .. score, "t=/" .. concat(list, "/") .. (#list > 0 and "/" or "") }
-    for _, k in ipairs({ "tool", "tgt", "file", "q", "dom", "mtu", "gw", "ent", "len", "ttl",
+    for _, k in ipairs({ "tool", "tgt", "file", "q", "dom", "mtu", "gw", "pfx", "dns6", "life",
+                         "mac", "oldmac", "target",
+                         "ent", "len", "ttl",
                          "rq", "rp", "mm", "sv", "by" }) do
         if info[k] ~= nil then parts[#parts + 1] = k .. "=" .. tostring(info[k]) end
     end
