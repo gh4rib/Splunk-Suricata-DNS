@@ -1,0 +1,543 @@
+# ddns-domains.txt
+# Dynamic DNS (DDNS) zones and related services, read by the local-ddns.rules scripts.
+#
+# Format:   domain   category   provider
+#   - A domain also covers every name under it: "duckdns.org" matches x.duckdns.org.
+#   - The most specific entry wins: "www.duckdns.org update" beats "duckdns.org ddns".
+#   - category decides which rule alerts:
+#       ddns    free / public dynamic DNS zones              rule 1000301
+#       expose  tunnel and "expose localhost" services       rule 1000302
+#       device  vendor DDNS for NAS, routers, cameras        rule 1000303
+#       update  DDNS update APIs and check-IP services       rule 1000304
+#     Rules 1000305-1000307 use every category.
+#   - provider is a single word, shown in the alert. Text after # is ignored.
+#
+# Compiled from public knowledge up to mid-2026. Providers add and drop zones, and
+# FreeDNS (afraid.org) alone has thousands of user-shared domains, so no list is
+# complete. Add what you see in your own traffic. After editing, reload the rules:
+#   suricatasc -c reload-rules      (or: kill -USR2 $(pidof suricata))
+
+# ============================================================================
+# ddns - public dynamic DNS zones
+# ============================================================================
+# ---- DuckDNS
+duckdns.org                 ddns    DuckDNS
+
+# ---- No-IP (free and enhanced zones)
+ddns.net                    ddns    No-IP
+hopto.org                   ddns    No-IP
+zapto.org                   ddns    No-IP
+sytes.net                   ddns    No-IP
+ddnsking.com                ddns    No-IP
+3utilities.com              ddns    No-IP
+bounceme.net                ddns    No-IP
+freedynamicdns.net          ddns    No-IP
+freedynamicdns.org          ddns    No-IP
+gotdns.ch                   ddns    No-IP
+hopto.me                    ddns    No-IP
+loginto.me                  ddns    No-IP
+myftp.biz                   ddns    No-IP
+myftp.org                   ddns    No-IP
+myvnc.com                   ddns    No-IP
+onthewifi.com               ddns    No-IP
+redirectme.net              ddns    No-IP
+servebeer.com               ddns    No-IP
+serveblog.net               ddns    No-IP
+servecounterstrike.com      ddns    No-IP
+serveftp.com                ddns    No-IP
+servegame.com               ddns    No-IP
+servehalflife.com           ddns    No-IP
+servehttp.com               ddns    No-IP
+serveirc.com                ddns    No-IP
+serveminecraft.net          ddns    No-IP
+servemp3.com                ddns    No-IP
+servepics.com               ddns    No-IP
+servequake.com              ddns    No-IP
+webhop.me                   ddns    No-IP
+no-ip.org                   ddns    No-IP
+no-ip.biz                   ddns    No-IP
+no-ip.info                  ddns    No-IP
+no-ip.net                   ddns    No-IP
+no-ip.ca                    ddns    No-IP
+no-ip.co.uk                 ddns    No-IP
+noip.me                     ddns    No-IP
+noip.us                     ddns    No-IP
+blogsyte.com                ddns    No-IP
+brasilia.me                 ddns    No-IP
+cable-modem.org             ddns    No-IP
+ciscofreak.com              ddns    No-IP
+collegefan.org              ddns    No-IP
+couchpotatofries.org        ddns    No-IP
+damnserver.com              ddns    No-IP
+ddns.me                     ddns    No-IP
+ditchyourip.com             ddns    No-IP
+dnsfor.me                   ddns    No-IP
+dnsiskinky.com              ddns    No-IP
+dvrcam.info                 ddns    No-IP
+dynns.com                   ddns    No-IP
+eating-organic.net          ddns    No-IP
+fantasyleague.cc            ddns    No-IP
+geekgalaxy.com              ddns    No-IP
+golffan.us                  ddns    No-IP
+health-carereform.com       ddns    No-IP
+homesecuritymac.com         ddns    No-IP
+homesecuritypc.com          ddns    No-IP
+hosthampster.com            ddns    No-IP
+ilovecollege.info           ddns    No-IP
+mlbfan.org                  ddns    No-IP
+mmafan.biz                  ddns    No-IP
+myactivedirectory.com       ddns    No-IP
+mydissent.net               ddns    No-IP
+myeffect.net                ddns    No-IP
+mymediapc.net               ddns    No-IP
+mypsx.net                   ddns    No-IP
+mysecuritycamera.com        ddns    No-IP
+mysecuritycamera.net        ddns    No-IP
+mysecuritycamera.org        ddns    No-IP
+net-freaks.com              ddns    No-IP
+nflfan.org                  ddns    No-IP
+nhlfan.net                  ddns    No-IP
+pgafan.net                  ddns    No-IP
+point2this.com              ddns    No-IP
+pointto.us                  ddns    No-IP
+privatizehealthinsurance.net ddns   No-IP
+quicksytes.com              ddns    No-IP
+read-books.org              ddns    No-IP
+securitytactics.com         ddns    No-IP
+serveexchange.com           ddns    No-IP
+servehumour.com             ddns    No-IP
+servep2p.com                ddns    No-IP
+servesarcasm.com            ddns    No-IP
+stufftoread.com             ddns    No-IP
+ufcfan.org                  ddns    No-IP
+unusualperson.com           ddns    No-IP
+workisboring.com            ddns    No-IP
+
+# ---- Dyn / DynDNS (legacy zones, still common in old malware configs)
+dyndns.org                  ddns    Dyn
+dyndns.biz                  ddns    Dyn
+dyndns.info                 ddns    Dyn
+dyndns.tv                   ddns    Dyn
+dyndns.ws                   ddns    Dyn
+dynalias.com                ddns    Dyn
+dynalias.net                ddns    Dyn
+dynalias.org                ddns    Dyn
+homeip.net                  ddns    Dyn
+homelinux.com               ddns    Dyn
+homelinux.net               ddns    Dyn
+homelinux.org               ddns    Dyn
+homeunix.com                ddns    Dyn
+homeunix.net                ddns    Dyn
+homeunix.org                ddns    Dyn
+selfip.com                  ddns    Dyn
+selfip.net                  ddns    Dyn
+selfip.org                  ddns    Dyn
+selfip.biz                  ddns    Dyn
+selfip.info                 ddns    Dyn
+is-a-geek.com               ddns    Dyn
+is-a-geek.net               ddns    Dyn
+is-a-geek.org               ddns    Dyn
+mine.nu                     ddns    Dyn
+merseine.nu                 ddns    Dyn
+gotdns.com                  ddns    Dyn
+gotdns.org                  ddns    Dyn
+blogdns.com                 ddns    Dyn
+blogdns.net                 ddns    Dyn
+blogdns.org                 ddns    Dyn
+dnsalias.com                ddns    Dyn
+dnsalias.net                ddns    Dyn
+dnsalias.org                ddns    Dyn
+dnsdojo.com                 ddns    Dyn
+dnsdojo.net                 ddns    Dyn
+dnsdojo.org                 ddns    Dyn
+dyn-o-saur.com              ddns    Dyn
+doesntexist.com             ddns    Dyn
+doesntexist.org             ddns    Dyn
+endofinternet.net           ddns    Dyn
+endofinternet.org           ddns    Dyn
+endoftheinternet.org        ddns    Dyn
+game-host.org               ddns    Dyn
+game-server.cc              ddns    Dyn
+kicks-ass.net               ddns    Dyn
+kicks-ass.org               ddns    Dyn
+office-on-the.net           ddns    Dyn
+podzone.net                 ddns    Dyn
+podzone.org                 ddns    Dyn
+scrapping.cc                ddns    Dyn
+webhop.net                  ddns    Dyn
+webhop.org                  ddns    Dyn
+webhop.biz                  ddns    Dyn
+webhop.info                 ddns    Dyn
+
+# ---- FreeDNS / afraid.org (main shared zones only; thousands more exist)
+afraid.org                  ddns    FreeDNS
+mooo.com                    ddns    FreeDNS
+us.to                       ddns    FreeDNS
+uk.to                       ddns    FreeDNS
+my.to                       ddns    FreeDNS
+yi.org                      ddns    FreeDNS
+chickenkiller.com           ddns    FreeDNS
+crabdance.com               ddns    FreeDNS
+strangled.net               ddns    FreeDNS
+ignorelist.com              ddns    FreeDNS
+jumpingcrab.com             ddns    FreeDNS
+twilightparadox.com         ddns    FreeDNS
+ftp.sh                      ddns    FreeDNS
+
+# ---- ChangeIP (often seen in malware)
+changeip.net                ddns    ChangeIP
+changeip.org                ddns    ChangeIP
+changeip.name               ddns    ChangeIP
+changeip.us                 ddns    ChangeIP
+2waky.com                   ddns    ChangeIP
+4dq.com                     ddns    ChangeIP
+4pu.com                     ddns    ChangeIP
+acmetoy.com                 ddns    ChangeIP
+almostmy.com                ddns    ChangeIP
+americanunfinished.com      ddns    ChangeIP
+authorizeddns.net           ddns    ChangeIP
+authorizeddns.org           ddns    ChangeIP
+authorizeddns.us            ddns    ChangeIP
+bigmoney.biz                ddns    ChangeIP
+cleansite.biz               ddns    ChangeIP
+cleansite.info              ddns    ChangeIP
+cleansite.us                ddns    ChangeIP
+compress.to                 ddns    ChangeIP
+ddns.info                   ddns    ChangeIP
+ddns.ms                     ddns    ChangeIP
+ddns.us                     ddns    ChangeIP
+dhcp.biz                    ddns    ChangeIP
+dns-dns.com                 ddns    ChangeIP
+dns04.com                   ddns    ChangeIP
+dns05.com                   ddns    ChangeIP
+dns1.us                     ddns    ChangeIP
+dns2.us                     ddns    ChangeIP
+dnset.com                   ddns    ChangeIP
+dnsrd.com                   ddns    ChangeIP
+dsmtp.com                   ddns    ChangeIP
+dumb1.com                   ddns    ChangeIP
+dynamic-dns.net             ddns    ChangeIP
+dynamicdns.biz              ddns    ChangeIP
+dynssl.com                  ddns    ChangeIP
+edns.biz                    ddns    ChangeIP
+esmtp.biz                   ddns    ChangeIP
+ezua.com                    ddns    ChangeIP
+faqserv.com                 ddns    ChangeIP
+fartit.com                  ddns    ChangeIP
+freeddns.com                ddns    ChangeIP
+freetcp.com                 ddns    ChangeIP
+freewww.biz                 ddns    ChangeIP
+freewww.info                ddns    ChangeIP
+ftp1.biz                    ddns    ChangeIP
+ftpserver.biz               ddns    ChangeIP
+gettrials.com               ddns    ChangeIP
+got-game.org                ddns    ChangeIP
+gr8domain.biz               ddns    ChangeIP
+gr8name.biz                 ddns    ChangeIP
+https443.net                ddns    ChangeIP
+https443.org                ddns    ChangeIP
+ikwb.com                    ddns    ChangeIP
+instanthq.com               ddns    ChangeIP
+iownyour.biz                ddns    ChangeIP
+iownyour.org                ddns    ChangeIP
+isasecret.com               ddns    ChangeIP
+itemdb.com                  ddns    ChangeIP
+itsaol.com                  ddns    ChangeIP
+jetos.com                   ddns    ChangeIP
+jkub.com                    ddns    ChangeIP
+jungleheart.com             ddns    ChangeIP
+justdied.com                ddns    ChangeIP
+lflink.com                  ddns    ChangeIP
+lflinkup.com                ddns    ChangeIP
+lflinkup.net                ddns    ChangeIP
+lflinkup.org                ddns    ChangeIP
+longmusic.com               ddns    ChangeIP
+mefound.com                 ddns    ChangeIP
+moneyhome.biz               ddns    ChangeIP
+mrbasic.com                 ddns    ChangeIP
+mrbonus.com                 ddns    ChangeIP
+mrface.com                  ddns    ChangeIP
+mrslove.com                 ddns    ChangeIP
+my03.com                    ddns    ChangeIP
+mydad.info                  ddns    ChangeIP
+myddns.com                  ddns    ChangeIP
+myftp.info                  ddns    ChangeIP
+myftp.name                  ddns    ChangeIP
+mylftv.com                  ddns    ChangeIP
+mymom.info                  ddns    ChangeIP
+mynetav.com                 ddns    ChangeIP
+mynetav.net                 ddns    ChangeIP
+mynetav.org                 ddns    ChangeIP
+mynumber.org                ddns    ChangeIP
+mypicture.info              ddns    ChangeIP
+mypop3.net                  ddns    ChangeIP
+mypop3.org                  ddns    ChangeIP
+mysecondarydns.com          ddns    ChangeIP
+mywww.biz                   ddns    ChangeIP
+myz.info                    ddns    ChangeIP
+ninth.biz                   ddns    ChangeIP
+ns01.biz                    ddns    ChangeIP
+ns01.info                   ddns    ChangeIP
+ns01.us                     ddns    ChangeIP
+ns02.biz                    ddns    ChangeIP
+ns02.info                   ddns    ChangeIP
+ns02.us                     ddns    ChangeIP
+ns1.name                    ddns    ChangeIP
+ns2.name                    ddns    ChangeIP
+ns3.name                    ddns    ChangeIP
+ocry.com                    ddns    ChangeIP
+onedumb.com                 ddns    ChangeIP
+onmypc.biz                  ddns    ChangeIP
+onmypc.info                 ddns    ChangeIP
+onmypc.net                  ddns    ChangeIP
+onmypc.org                  ddns    ChangeIP
+onmypc.us                   ddns    ChangeIP
+organiccrap.com             ddns    ChangeIP
+otzo.com                    ddns    ChangeIP
+ourhobby.com                ddns    ChangeIP
+pcanywhere.net              ddns    ChangeIP
+port25.biz                  ddns    ChangeIP
+proxydns.com                ddns    ChangeIP
+qhigh.com                   ddns    ChangeIP
+qpoe.com                    ddns    ChangeIP
+rebatesrule.net             ddns    ChangeIP
+sendsmtp.com                ddns    ChangeIP
+serveuser.com               ddns    ChangeIP
+serveusers.com              ddns    ChangeIP
+sexidude.com                ddns    ChangeIP
+sexxxy.biz                  ddns    ChangeIP
+sixth.biz                   ddns    ChangeIP
+squirly.info                ddns    ChangeIP
+ssl443.org                  ddns    ChangeIP
+toh.info                    ddns    ChangeIP
+toythieves.com              ddns    ChangeIP
+trickip.net                 ddns    ChangeIP
+trickip.org                 ddns    ChangeIP
+vizvaz.com                  ddns    ChangeIP
+wikaba.com                  ddns    ChangeIP
+www1.biz                    ddns    ChangeIP
+wwwhost.biz                 ddns    ChangeIP
+x24hr.com                   ddns    ChangeIP
+xxuz.com                    ddns    ChangeIP
+xxxy.biz                    ddns    ChangeIP
+xxxy.info                   ddns    ChangeIP
+ygto.com                    ddns    ChangeIP
+youdontcare.com             ddns    ChangeIP
+yourtrap.com                ddns    ChangeIP
+zyns.com                    ddns    ChangeIP
+zzux.com                    ddns    ChangeIP
+
+# ---- Dynu
+dynu.net                    ddns    Dynu
+dynuddns.net                ddns    Dynu
+dynuddns.com                ddns    Dynu
+ddnsfree.com                ddns    Dynu
+ddnsgeek.com                ddns    Dynu
+giize.com                   ddns    Dynu
+gleeze.com                  ddns    Dynu
+kozow.com                   ddns    Dynu
+loseyourip.com              ddns    Dynu
+ooguy.com                   ddns    Dynu
+theworkpc.com               ddns    Dynu
+casacam.net                 ddns    Dynu
+accesscam.org               ddns    Dynu
+camdvr.org                  ddns    Dynu
+freeddns.org                ddns    Dynu
+mywire.org                  ddns    Dynu
+webredirect.org             ddns    Dynu
+myddns.rocks                ddns    Dynu
+blogsite.xyz                ddns    Dynu
+
+# ---- ClouDNS free DDNS zones (cloudns.net itself is their name server domain: not listed)
+cloudns.cc                  ddns    ClouDNS
+cloudns.cx                  ddns    ClouDNS
+cloudns.be                  ddns    ClouDNS
+cloudns.asia                ddns    ClouDNS
+cloudns.biz                 ddns    ClouDNS
+cloudns.club                ddns    ClouDNS
+cloudns.eu                  ddns    ClouDNS
+cloudns.in                  ddns    ClouDNS
+cloudns.info                ddns    ClouDNS
+cloudns.nz                  ddns    ClouDNS
+cloudns.org                 ddns    ClouDNS
+cloudns.ph                  ddns    ClouDNS
+cloudns.pro                 ddns    ClouDNS
+cloudns.pw                  ddns    ClouDNS
+cloudns.us                  ddns    ClouDNS
+dnsabr.com                  ddns    ClouDNS
+ip-ddns.com                 ddns    ClouDNS
+
+# ---- Smaller international providers
+publicvm.com                ddns    DNSExit
+linkpc.net                  ddns    DNSExit
+work.gd                     ddns    DNSExit
+dynv6.net                   ddns    dynv6
+v6.rocks                    ddns    dynv6
+dns.army                    ddns    dynv6
+dns.navy                    ddns    dynv6
+dedyn.io                    ddns    deSEC
+ydns.eu                     ddns    YDNS
+freemyip.com                ddns    FreeMyIP
+nsupdate.info               ddns    nsupdate.info
+duia.us                     ddns    Duia
+duia.eu                     ddns    Duia
+duia.ro                     ddns    Duia
+now-dns.net                 ddns    Now-DNS
+now-dns.org                 ddns    Now-DNS
+now-dns.top                 ddns    Now-DNS
+dtdns.net                   ddns    DtDNS
+dnsdynamic.org              ddns    DNSdynamic
+
+# ---- Germany / Europe
+ddnss.de                    ddns    ddnss
+ddnss.org                   ddns    ddnss
+dyn-ip24.de                 ddns    ddnss
+home-webserver.de           ddns    ddnss
+myhome-server.de            ddns    ddnss
+spdns.de                    ddns    spDYN
+spdns.eu                    ddns    spDYN
+spdns.org                   ddns    spDYN
+spdyn.de                    ddns    spDYN
+firewall-gateway.com        ddns    spDYN
+firewall-gateway.de         ddns    spDYN
+firewall-gateway.net        ddns    spDYN
+my-gateway.de               ddns    spDYN
+my-router.de                ddns    spDYN
+my-wan.de                   ddns    spDYN
+goip.de                     ddns    spDYN
+selfhost.eu                 ddns    selfHOST
+selfhost.bz                 ddns    selfHOST
+dnshome.de                  ddns    dnsHome
+feste-ip.net                ddns    feste-ip
+twodns.de                   ddns    TwoDNS
+dd-dns.de                   ddns    TwoDNS
+ipv64.net                   ddns    IPv64
+ipv64.de                    ddns    IPv64
+myonlineportal.net          ddns    myonlineportal
+myonlineportal.org          ddns    myonlineportal
+
+# ---- China
+3322.org                    ddns    Pubyun-3322
+3322.net                    ddns    Pubyun-3322
+f3322.net                   ddns    Pubyun-3322
+f3322.org                   ddns    Pubyun-3322
+8800.org                    ddns    Pubyun-3322
+8866.org                    ddns    Pubyun-3322
+2288.org                    ddns    Pubyun-3322
+6600.org                    ddns    Pubyun-3322
+7766.org                    ddns    Pubyun-3322
+oray.net                    ddns    Oray
+vicp.net                    ddns    Oray
+vicp.cc                     ddns    Oray
+vicp.io                     ddns    Oray
+vicp.fun                    ddns    Oray
+gicp.net                    ddns    Oray
+xicp.net                    ddns    Oray
+zicp.net                    ddns    Oray
+zicp.vip                    ddns    Oray
+eicp.net                    ddns    Oray
+
+# ---- Korea
+kro.kr                      ddns    KR-free-domain
+p-e.kr                      ddns    KR-free-domain
+n-e.kr                      ddns    KR-free-domain
+o-r.kr                      ddns    KR-free-domain
+r-e.kr                      ddns    KR-free-domain
+
+# ============================================================================
+# expose - tunnel / "expose localhost to the internet" services
+# A machine reaching these is either publishing a local service or talking to one.
+# ============================================================================
+ngrok.io                    expose  ngrok
+ngrok.app                   expose  ngrok
+ngrok-free.app              expose  ngrok
+ngrok.dev                   expose  ngrok
+ngrok-free.dev              expose  ngrok
+trycloudflare.com           expose  Cloudflare-Quick-Tunnel
+loca.lt                     expose  localtunnel
+localtunnel.me              expose  localtunnel
+serveo.net                  expose  Serveo
+serveousercontent.com       expose  Serveo
+pagekite.me                 expose  PageKite
+localhost.run               expose  localhost.run
+lhr.life                    expose  localhost.run
+portmap.io                  expose  Portmap
+portmap.host                expose  Portmap
+playit.gg                   expose  playit
+ply.gg                      expose  playit
+joinmc.link                 expose  playit
+loclx.io                    expose  LocalXpose
+pinggy.io                   expose  Pinggy
+pinggy.link                 expose  Pinggy
+zrok.io                     expose  zrok
+devtunnels.ms               expose  Microsoft-Dev-Tunnels
+bore.pub                    expose  bore
+tunnelmole.net              expose  Tunnelmole
+localto.net                 expose  LocalToNet
+pktriot.net                 expose  Packetriot
+openport.io                 expose  Openport
+# Tailscale Funnel / MagicDNS names. Remove this line if Tailscale is approved.
+ts.net                      expose  Tailscale
+
+# ============================================================================
+# device - vendor DDNS for NAS, routers and cameras (usually low risk, still
+# shows a device that is reachable from the internet)
+# ============================================================================
+synology.me                 device  Synology
+diskstation.me              device  Synology
+i234.me                     device  Synology
+myds.me                     device  Synology
+dscloud.biz                 device  Synology
+dscloud.me                  device  Synology
+dscloud.mobi                device  Synology
+dsmynas.com                 device  Synology
+dsmynas.net                 device  Synology
+dsmynas.org                 device  Synology
+familyds.com                device  Synology
+familyds.net                device  Synology
+familyds.org                device  Synology
+quickconnect.to             device  Synology-QuickConnect
+myqnapcloud.com             device  QNAP
+asuscomm.com                device  ASUS
+tplinkdns.com               device  TP-Link
+mynetgear.com               device  Netgear
+dlinkddns.com               device  D-Link
+myfritz.net                 device  AVM-Fritz
+mynetname.net               device  MikroTik
+drayddns.com                device  DrayTek
+freeboxos.fr                device  Freebox
+wd2go.com                   device  WesternDigital
+buffalonas.com              device  Buffalo
+hik-online.com              device  Hikvision
+quickddns.com               device  Dahua
+myq-see.com                 device  Q-See
+lorexddns.net               device  Lorex
+
+# ============================================================================
+# update - DDNS update APIs and check-IP services. A machine contacting these is
+# running a DDNS client (or someone opened the provider's website).
+# ============================================================================
+dynupdate.no-ip.com         update  No-IP
+dynupdate6.no-ip.com        update  No-IP
+members.dyndns.org          update  Dyn
+checkip.dyndns.org          update  Dyn
+checkip.dyndns.com          update  Dyn
+www.duckdns.org             update  DuckDNS
+freedns.afraid.org          update  FreeDNS
+sync.afraid.org             update  FreeDNS
+api.dynu.com                update  Dynu
+updates.dnsomatic.com       update  DNS-O-Matic
+dyn.dns.he.net              update  HurricaneElectric
+ipv4.cloudns.net            update  ClouDNS
+ipv6.cloudns.net            update  ClouDNS
+nic.changeip.com            update  ChangeIP
+ip.changeip.com             update  ChangeIP
+dynv6.com                   update  dynv6
+update.dedyn.io             update  deSEC
+ydns.io                     update  YDNS
+now-dns.com                 update  Now-DNS
+update.spdyn.de             update  spDYN
+www.ddnss.de                update  ddnss
+ddns.oray.com               update  Oray
+members.3322.org            update  Pubyun-3322
+members.3322.net            update  Pubyun-3322

@@ -1,0 +1,12 @@
+# ddns-exceptions.txt
+# Names that the DDNS rules ignore: your organisation's own, approved DDNS hosts.
+# One name per line. A name also covers everything under it.
+#
+# List the exact host, not the provider zone:
+#   branch-office.ddns.net        good: only your host is ignored
+#   ddns.net                      bad:  every No-IP host would be ignored
+#
+# After editing, reload the rules:  suricatasc -c reload-rules
+
+# branch-office.ddns.net
+# cctv-site2.hik-online.com
