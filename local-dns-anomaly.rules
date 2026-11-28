@@ -1,0 +1,107 @@
+# local-dns-anomaly.rules  (rev 2)
+# Crafted, malformed, spoofed, oversized and non-DNS traffic on DNS (port 53), DNS
+# reconnaissance, and VPN / proxy / tunnel traffic on UDP and TCP port 53.
+# Suricata 6 and 7, needs a build with Lua. Sids 1000400-1000499.
+#
+# Rule 1000400 runs dns_anomaly.lua on every UDP packet to or from port 53 (no alert).
+# Rule 1000477 runs dns_vpn_tcp.lua on the first payload packets of every TCP connection to or
+# from port 53 (no alert). They write one verdict per packet (flowints dnsa_* / dnsv_*,
+# flowvars dnsa_verdict / dnsv_verdict); the other rules only test that verdict with flowint
+# keywords. Keep 1000400 and 1000477 loaded or the rules that read them never fire.
+# The flowint "set" keyword on the engines makes Suricata run them before the readers.
+#
+# No address groups: every rule uses "any". Who is client and who is server comes from the
+# ports, so this works for every business unit and every organisation the sensor sees.
+#
+# Suricata 7.0.3 and later need in suricata.yaml:  security: lua: allow-rules: true
+# The verdict reaches Splunk in the alert's "metadata" (eve-log alert: metadata: yes).
+#
+# Confidence tiers per family: "high" = one strong sign, or several medium signs together;
+# "medium" = one medium sign. Weights are at the top of dns_anomaly.lua.
+#
+# rev 2:
+#   - VPN on UDP 53: IKE/IPsec (1000458) and L2TP (1000459) added, raw IPv6 added to 1000456,
+#     raw IPv4 now needs a valid IP header checksum, the per-protocol rules alert once per
+#     client (client -> port 53 only), unknown protocols need 3 non-DNS packets (1000457),
+#     and 1000460 fires when the server answers the handshake in the same protocol
+#   - VPN on TCP 53: OpenVPN (1000478), PPTP (1000479), SOCKS (1000480), encrypted stream
+#     (1000481), confirmed by the server's answer (1000482), HTTP CONNECT (1000483) and
+#     WebSocket tunnels (1000484); 1000472 no longer repeats those two, 1000473 now fires
+#     on the TCP engine's verdict (not DNS and no known protocol) instead of waiting for
+#     Suricata's protocol detection to give up
+#   - spoofed source 0.0.0.0/8 (IPv4 only), UDP and TCP: 1000424-1000427 (no Lua)
+
+# ---- engine ---------------------------------------------------------------------------
+alert udp any any <> any 53 (msg:"LOCAL DNS-ANOM engine (no alert)"; flowint:dnsa_order,=,1; lua:dns_anomaly.lua; noalert; classtype:protocol-command-decode; sid:1000400; rev:1;)
+
+# ---- crafted (header, flags, counts, opcode, classes, EDNS, data after the message) ---
+alert udp any any <> any 53 (msg:"LOCAL DNS-ANOM crafted DNS packet (high confidence)"; flowint:dnsa_crafted,>=,70; threshold:type limit, track by_src, count 3, seconds 60; classtype:protocol-command-decode; priority:2; sid:1000401; rev:1; metadata:tag DNS_anomaly, family crafted, created_at 2026_11_26;)
+alert udp any any <> any 53 (msg:"LOCAL DNS-ANOM crafted DNS packet (medium)"; flowint:dnsa_crafted,>=,40; flowint:dnsa_crafted,<,70; threshold:type limit, track by_src, count 3, seconds 300; classtype:protocol-command-decode; priority:3; sid:1000402; rev:1; metadata:tag DNS_anomaly, family crafted, created_at 2026_11_26;)
+
+# ---- malformed (broken names, pointers, records past the end, size rules) -------------
+alert udp any any <> any 53 (msg:"LOCAL DNS-ANOM malformed DNS packet (high confidence)"; flowint:dnsa_malformed,>=,70; threshold:type limit, track by_src, count 3, seconds 60; classtype:protocol-command-decode; priority:2; sid:1000411; rev:1; metadata:tag DNS_anomaly, family malformed, created_at 2026_11_26;)
+alert udp any any <> any 53 (msg:"LOCAL DNS-ANOM malformed DNS packet (medium)"; flowint:dnsa_malformed,>=,40; flowint:dnsa_malformed,<,70; threshold:type limit, track by_src, count 3, seconds 300; classtype:protocol-command-decode; priority:3; sid:1000412; rev:1; metadata:tag DNS_anomaly, family malformed, created_at 2026_11_26;)
+
+# ---- spoofed answers (tracked per victim = destination of the answer) -----------------
+alert udp any any <> any 53 (msg:"LOCAL DNS-ANOM two different answers to one query (DNS injection / poisoning race)"; flowint:dnsa_spoof,>=,90; threshold:type limit, track by_dst, count 5, seconds 60; classtype:bad-unknown; priority:1; sid:1000421; rev:1; metadata:tag DNS_anomaly, family spoof, created_at 2026_11_26;)
+alert udp any any <> any 53 (msg:"LOCAL DNS-ANOM forged DNS answer (question mismatch or reflection attack)"; flowint:dnsa_spoof,>=,70; flowint:dnsa_spoof,<,90; threshold:type limit, track by_dst, count 3, seconds 60; classtype:bad-unknown; priority:1; sid:1000422; rev:1; metadata:tag DNS_anomaly, family spoof, created_at 2026_11_26;)
+alert udp any any <> any 53 (msg:"LOCAL DNS-ANOM suspicious DNS answer (unsolicited, wrong ID, odd IP TTL or answer sent to port 53)"; flowint:dnsa_spoof,>=,40; flowint:dnsa_spoof,<,70; threshold:type limit, track by_dst, count 3, seconds 300; classtype:bad-unknown; priority:2; sid:1000423; rev:1; metadata:tag DNS_anomaly, family spoof, created_at 2026_11_26;)
+
+# ---- spoofed source 0.0.0.0/8 (IPv4 "this network", never a valid source for DNS) --------
+# Header-only rules: Suricata only evaluates them for packets from / to 0.0.0.0/8, so they cost
+# nothing on normal traffic. The source is forged, so they count per victim (by_dst) or per
+# answering server (by_src).
+alert udp 0.0.0.0/8 any -> any 53 (msg:"LOCAL DNS-ANOM DNS query from spoofed source 0.0.0.0/8 (UDP)"; dsize:>16; byte_test:1,!&,0x80,2; byte_test:2,=,1,4; threshold:type limit, track by_dst, count 3, seconds 300; classtype:bad-unknown; priority:1; sid:1000424; rev:1; metadata:tag DNS_anomaly, family spoof, created_at 2026_11_28;)
+alert tcp 0.0.0.0/8 any -> any 53 (msg:"LOCAL DNS-ANOM TCP to port 53 from spoofed source 0.0.0.0/8 (SYN flood or stateless DNS over TCP)"; threshold:type limit, track by_dst, count 3, seconds 300; classtype:bad-unknown; priority:1; sid:1000425; rev:1; metadata:tag DNS_anomaly, family spoof, created_at 2026_11_28;)
+alert udp any 53 -> 0.0.0.0/8 any (msg:"LOCAL DNS-ANOM DNS server answered a spoofed 0.0.0.0/8 source (UDP)"; dsize:>11; byte_test:1,&,0x80,2; threshold:type limit, track by_src, count 3, seconds 300; classtype:bad-unknown; priority:2; sid:1000426; rev:1; metadata:tag DNS_anomaly, family spoof, created_at 2026_11_28;)
+alert tcp any 53 -> 0.0.0.0/8 any (msg:"LOCAL DNS-ANOM DNS server replied to a spoofed 0.0.0.0/8 source (TCP SYN-ACK / RST / data)"; threshold:type limit, track by_src, count 3, seconds 300; classtype:bad-unknown; priority:2; sid:1000427; rev:1; metadata:tag DNS_anomaly, family spoof, created_at 2026_11_28;)
+
+# ---- large (oversized queries, amplification, fragmented answers) ---------------------
+alert udp any any <> any 53 (msg:"LOCAL DNS-ANOM very large or amplified DNS packet"; flowint:dnsa_large,>=,60; threshold:type limit, track by_src, count 3, seconds 60; classtype:bad-unknown; priority:2; sid:1000431; rev:1; metadata:tag DNS_anomaly, family large, created_at 2026_11_26;)
+alert udp any any <> any 53 (msg:"LOCAL DNS-ANOM large DNS packet"; flowint:dnsa_large,>=,40; flowint:dnsa_large,<,60; threshold:type limit, track by_src, count 3, seconds 300; classtype:bad-unknown; priority:3; sid:1000432; rev:1; metadata:tag DNS_anomaly, family large, created_at 2026_11_26;)
+
+# ---- reconnaissance -------------------------------------------------------------------
+alert udp any any <> any 53 (msg:"LOCAL DNS-ANOM DNS server fingerprinting (CHAOS version.bind / hostname.bind / id.server)"; flowint:dnsa_recon,>=,60; threshold:type limit, track by_src, count 1, seconds 300; classtype:attempted-recon; priority:2; sid:1000441; rev:1; metadata:tag DNS_anomaly, family recon, created_at 2026_11_26;)
+alert udp any any <> any 53 (msg:"LOCAL DNS-ANOM DNS reconnaissance (ANY, CHAOS, reverse lookup sweep or NXDOMAIN burst)"; flowint:dnsa_recon,>=,40; flowint:dnsa_recon,<,60; threshold:type limit, track by_src, count 3, seconds 300; classtype:attempted-recon; priority:3; sid:1000442; rev:1; metadata:tag DNS_anomaly, family recon, created_at 2026_11_26;)
+
+
+# ---- VPN / tunnels on UDP 53 (dns_anomaly.lua fingerprints) ------------------------------
+# One alert per client and protocol (client -> port 53). The verdict ends with
+# "vpn=<proto>/<one_side|confirmed>/<packets>". 1000460 is the high-confidence alert: the server
+# answered the handshake in the same protocol (WireGuard response carrying the initiator's
+# index, OpenVPN server reset, IKE reply with the same SPI, QUIC / STUN echoing the client's
+# ID, DTLS server hello, L2TP reply, raw IP or unknown non-DNS in both directions).
+alert udp any any -> any 53 (msg:"LOCAL DNS-ANOM WireGuard VPN on UDP port 53"; flowint:dnsa_vpn,==,1; threshold:type limit, track by_src, count 1, seconds 300; classtype:policy-violation; priority:2; sid:1000451; rev:2; metadata:tag DNS_anomaly, family vpn, created_at 2026_11_26, updated_at 2026_11_28;)
+alert udp any any -> any 53 (msg:"LOCAL DNS-ANOM OpenVPN on UDP port 53"; flowint:dnsa_vpn,==,2; threshold:type limit, track by_src, count 1, seconds 300; classtype:policy-violation; priority:2; sid:1000452; rev:2; metadata:tag DNS_anomaly, family vpn, created_at 2026_11_26, updated_at 2026_11_28;)
+alert udp any any -> any 53 (msg:"LOCAL DNS-ANOM DTLS on UDP port 53 (AnyConnect / OpenConnect / Fortinet style VPN)"; flowint:dnsa_vpn,==,3; threshold:type limit, track by_src, count 1, seconds 300; classtype:policy-violation; priority:2; sid:1000453; rev:2; metadata:tag DNS_anomaly, family vpn, created_at 2026_11_26, updated_at 2026_11_28;)
+alert udp any any -> any 53 (msg:"LOCAL DNS-ANOM QUIC on UDP port 53 (Hysteria / TUIC / MASQUE proxy or VPN over QUIC)"; flowint:dnsa_vpn,==,4; threshold:type limit, track by_src, count 1, seconds 300; classtype:policy-violation; priority:2; sid:1000454; rev:2; metadata:tag DNS_anomaly, family vpn, created_at 2026_11_26, updated_at 2026_11_28;)
+alert udp any any -> any 53 (msg:"LOCAL DNS-ANOM STUN / TURN relay on UDP port 53"; flowint:dnsa_vpn,==,5; threshold:type limit, track by_src, count 1, seconds 300; classtype:policy-violation; priority:2; sid:1000455; rev:2; metadata:tag DNS_anomaly, family vpn, created_at 2026_11_26, updated_at 2026_11_28;)
+alert udp any any -> any 53 (msg:"LOCAL DNS-ANOM raw IPv4 / IPv6 packet carried in UDP port 53 (IP tunnel)"; flowint:dnsa_vpn,==,6; threshold:type limit, track by_src, count 1, seconds 300; classtype:policy-violation; priority:2; sid:1000456; rev:2; metadata:tag DNS_anomaly, family vpn, created_at 2026_11_26, updated_at 2026_11_28;)
+alert udp any any -> any 53 (msg:"LOCAL DNS-ANOM non-DNS protocol on UDP port 53 (3+ packets, unknown protocol)"; flowint:dnsa_vpn,==,9; threshold:type limit, track by_src, count 1, seconds 300; classtype:policy-violation; priority:3; sid:1000457; rev:2; metadata:tag DNS_anomaly, family vpn, created_at 2026_11_26, updated_at 2026_11_28;)
+alert udp any any -> any 53 (msg:"LOCAL DNS-ANOM IKE / IPsec VPN on UDP port 53"; flowint:dnsa_vpn,==,7; threshold:type limit, track by_src, count 1, seconds 300; classtype:policy-violation; priority:2; sid:1000458; rev:1; metadata:tag DNS_anomaly, family vpn, created_at 2026_11_28;)
+alert udp any any -> any 53 (msg:"LOCAL DNS-ANOM L2TP VPN on UDP port 53"; flowint:dnsa_vpn,==,8; threshold:type limit, track by_src, count 1, seconds 300; classtype:policy-violation; priority:2; sid:1000459; rev:1; metadata:tag DNS_anomaly, family vpn, created_at 2026_11_28;)
+alert udp any any <> any 53 (msg:"LOCAL DNS-ANOM VPN / tunnel CONFIRMED on UDP port 53 (server answered the handshake in the same protocol)"; flowint:dnsa_vpn_new,==,1; threshold:type limit, track by_dst, count 3, seconds 300; classtype:policy-violation; priority:1; sid:1000460; rev:1; metadata:tag DNS_anomaly, family vpn, confidence high, created_at 2026_11_28;)
+
+# ---- VPN / proxy / tunnels on TCP 53 ---------------------------------------------------------
+# 1000477 runs dns_vpn_tcp.lua on the first 16 KB of each TCP connection on port 53 (payload
+# packets only). Readers use the same dsize / stream_size limits, so they are only evaluated on
+# packets the engine has just judged.
+alert tcp any any <> any 53 (msg:"LOCAL DNS-ANOM TCP engine (no alert)"; flow:established; dsize:>0; stream_size:both,<,16384; flowint:dnsv_order,=,1; lua:dns_vpn_tcp.lua; noalert; classtype:protocol-command-decode; sid:1000477; rev:1;)
+alert tcp any any -> any 53 (msg:"LOCAL DNS-ANOM OpenVPN over TCP port 53"; flow:to_server,established; dsize:>0; stream_size:both,<,16384; flowint:dnsv_new,==,1; flowint:dnsv_tcp,==,2; threshold:type limit, track by_src, count 1, seconds 300; classtype:policy-violation; priority:2; sid:1000478; rev:1; metadata:tag DNS_anomaly, family vpn, created_at 2026_11_28;)
+alert tcp any any -> any 53 (msg:"LOCAL DNS-ANOM PPTP VPN control connection on TCP port 53"; flow:to_server,established; dsize:>0; stream_size:both,<,16384; flowint:dnsv_new,==,1; flowint:dnsv_tcp,==,3; threshold:type limit, track by_src, count 1, seconds 300; classtype:policy-violation; priority:2; sid:1000479; rev:1; metadata:tag DNS_anomaly, family vpn, created_at 2026_11_28;)
+alert tcp any any -> any 53 (msg:"LOCAL DNS-ANOM SOCKS proxy on TCP port 53"; flow:to_server,established; dsize:>0; stream_size:both,<,16384; flowint:dnsv_new,==,1; flowint:dnsv_tcp,==,4; threshold:type limit, track by_src, count 1, seconds 300; classtype:policy-violation; priority:2; sid:1000480; rev:1; metadata:tag DNS_anomaly, family vpn, created_at 2026_11_28;)
+alert tcp any any -> any 53 (msg:"LOCAL DNS-ANOM encrypted stream with no DNS framing on TCP port 53 (Shadowsocks / VMess / obfs style proxy)"; flow:to_server,established; dsize:>0; stream_size:both,<,16384; flowint:dnsv_new,==,1; flowint:dnsv_tcp,==,8; threshold:type limit, track by_src, count 1, seconds 300; classtype:policy-violation; priority:2; sid:1000481; rev:1; metadata:tag DNS_anomaly, family vpn, created_at 2026_11_28;)
+alert tcp any 53 -> any any (msg:"LOCAL DNS-ANOM VPN / proxy CONFIRMED on TCP port 53 (server answered in the same protocol)"; flow:to_client,established; dsize:>0; stream_size:both,<,16384; flowint:dnsv_ok_new,==,1; threshold:type limit, track by_dst, count 3, seconds 300; classtype:policy-violation; priority:1; sid:1000482; rev:1; metadata:tag DNS_anomaly, family vpn, confidence high, created_at 2026_11_28;)
+
+# app-layer protocols Suricata itself recognises on TCP 53 (no Lua)
+alert tls any any -> any 53 (msg:"LOCAL DNS-ANOM TLS on TCP port 53 (SSTP / AnyConnect / Trojan / VPN or proxy over the DNS port)"; flow:to_server,established; threshold:type limit, track by_src, count 1, seconds 300; classtype:policy-violation; priority:1; sid:1000470; rev:2; metadata:tag DNS_anomaly, family vpn, created_at 2026_11_26, updated_at 2026_11_28;)
+alert ssh any any -> any 53 (msg:"LOCAL DNS-ANOM SSH on TCP port 53 (SSH tunnel / SOCKS over SSH)"; flow:to_server,established; threshold:type limit, track by_src, count 1, seconds 300; classtype:policy-violation; priority:1; sid:1000471; rev:2; metadata:tag DNS_anomaly, family vpn, created_at 2026_11_26, updated_at 2026_11_28;)
+alert http any any -> any 53 (msg:"LOCAL DNS-ANOM HTTP on TCP port 53 (proxy over the DNS port)"; flow:to_server,established; http.method; content:!"CONNECT"; http.header; content:!"websocket"; nocase; threshold:type limit, track by_src, count 1, seconds 300; classtype:policy-violation; priority:2; sid:1000472; rev:2; metadata:tag DNS_anomaly, family vpn, created_at 2026_11_26, updated_at 2026_11_28;)
+alert http any any -> any 53 (msg:"LOCAL DNS-ANOM HTTP CONNECT proxy on TCP port 53"; flow:to_server,established; http.method; content:"CONNECT"; bsize:7; threshold:type limit, track by_src, count 1, seconds 300; classtype:policy-violation; priority:1; sid:1000483; rev:1; metadata:tag DNS_anomaly, family vpn, created_at 2026_11_28;)
+alert http any any -> any 53 (msg:"LOCAL DNS-ANOM WebSocket tunnel on TCP port 53 (wstunnel / chisel / V2Ray-WS style)"; flow:to_server,established; http.header; content:"websocket"; nocase; threshold:type limit, track by_src, count 1, seconds 300; classtype:policy-violation; priority:1; sid:1000484; rev:1; metadata:tag DNS_anomaly, family vpn, created_at 2026_11_28;)
+alert tcp any any -> any 53 (msg:"LOCAL DNS-ANOM non-DNS traffic on TCP port 53 (unknown protocol)"; flow:to_server,established; dsize:>0; stream_size:both,<,16384; flowint:dnsv_new,==,1; flowint:dnsv_tcp,==,9; threshold:type limit, track by_src, count 1, seconds 300; classtype:policy-violation; priority:3; sid:1000473; rev:2; metadata:tag DNS_anomaly, family vpn, created_at 2026_11_26, updated_at 2026_11_28;)
+
+# ---- DNS over TCP -------------------------------------------------------------------------
+alert tcp any any -> any 53 (msg:"LOCAL DNS-ANOM DNS zone transfer request (AXFR / IXFR) - expected only between your DNS servers"; flow:to_server,established; app-layer-protocol:dns; content:"|00 00 fc 00 01|"; threshold:type limit, track by_src, count 1, seconds 3600; classtype:attempted-recon; priority:2; sid:1000474; rev:1; metadata:tag DNS_anomaly, family recon, created_at 2026_11_26;)
+alert tcp any any -> any 53 (msg:"LOCAL DNS-ANOM DNS zone transfer request (AXFR / IXFR) - expected only between your DNS servers"; flow:to_server,established; app-layer-protocol:dns; content:"|00 00 fb 00 01|"; threshold:type limit, track by_src, count 1, seconds 3600; classtype:attempted-recon; priority:2; sid:1000475; rev:1; metadata:tag DNS_anomaly, family recon, created_at 2026_11_26;)
+alert tcp any any -> any 53 (msg:"LOCAL DNS-ANOM malformed DNS over TCP (Suricata decoder)"; flow:to_server,established; app-layer-event:dns.malformed_data; threshold:type limit, track by_src, count 3, seconds 300; classtype:protocol-command-decode; priority:3; sid:1000476; rev:1; metadata:tag DNS_anomaly, family malformed, created_at 2026_11_26;)
