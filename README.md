@@ -1,2 +1,2 @@
-# Splunk-Suricata-SOC
-SoC assets and data
+# Splunk-Suricata-DNS
+DNS and DDNS Splunk adn Suricata assets
