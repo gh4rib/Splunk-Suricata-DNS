@@ -1,4 +1,4 @@
-# local-dns-tunnel-lua.rules  (rev 3)  -  Suricata 6 and 7, needs a build with Lua
+# local-dns-tunnel-lua.rules  (rev 4)  -  Suricata 6 and 7, needs a build with Lua
 #
 # Suricata 7.0.3 and later refuse Lua rules unless suricata.yaml has:
 #   security:
@@ -9,6 +9,9 @@
 #   - the .lua scripts go in the directory set as "default-rule-path" in suricata.yaml
 #   - the allowlist goes to /etc/suricata/dns-tunnel-allowlist.txt (ALLOWLIST_FILE at the
 #     top of every script)
+#
+# rev 4: port 53 only. Queries match "-> any 53", answers match "any 53 -> any", so DNS that
+#        Suricata parses on any other port is never inspected by these rules.
 #
 # rev 3:
 #   - no address groups: every rule uses "any" (works for all business units and orgs)
@@ -37,16 +40,16 @@
 #   1000206  many clients send many unique names under one domain (mass infection or
 #            random-subdomain attack against that domain's DNS servers)
 
-alert dns any any -> any any (msg:"LOCAL DNS TUNNEL context collector"; flow:to_server; flowint:dnst_order,=,1; lua:dns_tunnel_context.lua; noalert; classtype:bad-unknown; sid:1000200; rev:2; metadata:created_at 2026_10_16, updated_at 2026_11_26;)
+alert dns any any -> any 53 (msg:"LOCAL DNS TUNNEL context collector"; flow:to_server; flowint:dnst_order,=,1; lua:dns_tunnel_context.lua; noalert; classtype:bad-unknown; sid:1000200; rev:3; metadata:created_at 2026_10_16, updated_at 2026_11_28;)
 
-alert dns any any -> any any (msg:"LOCAL DNS TUNNEL LUA high tunnel score on query name (entropy, length, record type)"; flow:to_server; flowint:dnst_ok,==,1; dns.query; bsize:>24; lua:dns_tunnel_score.lua; threshold:type both, track by_src, count 5, seconds 60; classtype:bad-unknown; sid:1000201; rev:3; metadata:tag DNS_tunneling, created_at 2026_10_08, updated_at 2026_11_26;)
+alert dns any any -> any 53 (msg:"LOCAL DNS TUNNEL LUA high tunnel score on query name (entropy, length, record type)"; flow:to_server; flowint:dnst_ok,==,1; dns.query; bsize:>24; lua:dns_tunnel_score.lua; threshold:type both, track by_src, count 5, seconds 60; classtype:bad-unknown; sid:1000201; rev:4; metadata:tag DNS_tunneling, created_at 2026_10_08, updated_at 2026_11_28;)
 
-alert dns any any -> any any (msg:"LOCAL DNS TUNNEL LUA many unique subdomains or high data volume to one domain"; flow:to_server; flowint:dnst_ok,==,1; flowint:dnst_conf,>=,40; lua:dns_tunnel_unique.lua; classtype:bad-unknown; sid:1000202; rev:3; metadata:tag DNS_tunneling, created_at 2026_10_08, updated_at 2026_11_26;)
+alert dns any any -> any 53 (msg:"LOCAL DNS TUNNEL LUA many unique subdomains or high data volume to one domain"; flow:to_server; flowint:dnst_ok,==,1; flowint:dnst_conf,>=,40; lua:dns_tunnel_unique.lua; classtype:bad-unknown; sid:1000202; rev:4; metadata:tag DNS_tunneling, created_at 2026_10_08, updated_at 2026_11_28;)
 
-alert dns any any -> any any (msg:"LOCAL DNS TUNNEL LUA large binary or encoded DNS answer"; flow:to_client; flowint:dnst_ok,==,1; lua:dns_tunnel_response.lua; threshold:type both, track by_dst, count 3, seconds 60; classtype:bad-unknown; sid:1000203; rev:3; metadata:tag DNS_tunneling, created_at 2026_10_08, updated_at 2026_11_26;)
+alert dns any 53 -> any any (msg:"LOCAL DNS TUNNEL LUA large binary or encoded DNS answer"; flow:to_client; flowint:dnst_ok,==,1; lua:dns_tunnel_response.lua; threshold:type both, track by_dst, count 3, seconds 60; classtype:bad-unknown; sid:1000203; rev:4; metadata:tag DNS_tunneling, created_at 2026_10_08, updated_at 2026_11_28;)
 
-alert dns any any -> any any (msg:"LOCAL DNS TUNNEL HIGH confidence: client and domain match a tunnel on several independent signs"; flow:to_server; dns.query; bsize:>0; flowint:dnst_hi_new,==,1; classtype:bad-unknown; priority:1; sid:1000204; rev:1; metadata:tag DNS_tunneling, confidence high, created_at 2026_11_26;)
+alert dns any any -> any 53 (msg:"LOCAL DNS TUNNEL HIGH confidence: client and domain match a tunnel on several independent signs"; flow:to_server; dns.query; bsize:>0; flowint:dnst_hi_new,==,1; classtype:bad-unknown; priority:1; sid:1000204; rev:2; metadata:tag DNS_tunneling, confidence high, created_at 2026_11_26, updated_at 2026_11_28;)
 
-alert dns any any -> any any (msg:"LOCAL DNS TUNNEL MEDIUM confidence: client and domain partly match a tunnel"; flow:to_server; dns.query; bsize:>0; flowint:dnst_med_new,==,1; flowint:dnst_conf,<,70; classtype:bad-unknown; priority:2; sid:1000205; rev:1; metadata:tag DNS_tunneling, confidence medium, created_at 2026_11_26;)
+alert dns any any -> any 53 (msg:"LOCAL DNS TUNNEL MEDIUM confidence: client and domain partly match a tunnel"; flow:to_server; dns.query; bsize:>0; flowint:dnst_med_new,==,1; flowint:dnst_conf,<,70; classtype:bad-unknown; priority:2; sid:1000205; rev:2; metadata:tag DNS_tunneling, confidence medium, created_at 2026_11_26, updated_at 2026_11_28;)
 
-alert dns any any -> any any (msg:"LOCAL DNS TUNNEL many clients send many unique names under one domain (mass infection or random-subdomain attack)"; flow:to_server; dns.query; bsize:>0; flowint:dnst_flood_new,==,1; classtype:bad-unknown; priority:2; sid:1000206; rev:1; metadata:tag DNS_tunneling, created_at 2026_11_26;)
+alert dns any any -> any 53 (msg:"LOCAL DNS TUNNEL many clients send many unique names under one domain (mass infection or random-subdomain attack)"; flow:to_server; dns.query; bsize:>0; flowint:dnst_flood_new,==,1; classtype:bad-unknown; priority:2; sid:1000206; rev:2; metadata:tag DNS_tunneling, created_at 2026_11_26, updated_at 2026_11_28;)

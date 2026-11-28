@@ -1,0 +1,70 @@
+# local-dns-offport.rules  (rev 1)  -  Suricata 6 and 7, needs a build with Lua
+#
+# DNS on ports OTHER than 53: matched and TAGGED, never alerted. Sids 1000500-1000529.
+#
+# Every rule here is "noalert". Instead of an alert, a matching flow gets flowbits named
+# dnsoff_*, and Suricata writes them into the eve "metadata" of the DNS events (query and
+# answer) and of the flow event. Search them in Splunk, for example:
+#   index=<suricata> event_type=flow "metadata.flowbits{}"="dnsoff_*"
+#
+# Header "any !53 -> any !53": neither side uses port 53, so these rules never touch the
+# port-53 traffic that the alerting rule files cover, and the port-53 alerts are not changed
+# by anything seen here (the engines below keep their own, separate state).
+#
+# Suricata only parses DNS on the ports listed in suricata.yaml:
+#   app-layer.protocols.dns.udp.detection-ports.dp  and  ...dns.tcp.detection-ports.dp
+# (default: 53 only). Add the other ports you want to watch there, e.g. "53, 5300". Until you
+# do, these rules match nothing and cost nothing.
+#
+# Tags (flowbits):
+#   dnsoff_seen                 any DNS query on a port other than 53
+#   dnsoff_tunnel_high          tunnel confidence >= 70 for the client + domain (same engine as 1000204)
+#   dnsoff_tunnel_medium        tunnel confidence 45-69 (as 1000205)
+#   dnsoff_tunnel_name          encoded / high-entropy query name (as 1000201)
+#   dnsoff_tunnel_volume        many unique subdomains or high volume to one domain (as 1000202)
+#   dnsoff_tunnel_answer        large binary / encoded answer (as 1000203)
+#   dnsoff_crafted[_high]       crafted DNS packet, score >= 40 [>= 70] (as 1000401 / 1000402)
+#   dnsoff_malformed[_high]     malformed DNS packet, >= 40 [>= 70] (as 1000411 / 1000412)
+#   dnsoff_spoof[_high]         suspicious / forged answer, >= 40 [>= 70] (as 1000421-1000423)
+#   dnsoff_large[_high]         large or amplified, >= 40 [>= 60] (as 1000431 / 1000432)
+#   dnsoff_recon[_high]         ANY / CHAOS / sweeps / NXDOMAIN bursts, >= 40 [>= 60] (as 1000441 / 1000442)
+#   dnsoff_spoof_0net           DNS query from spoofed source 0.0.0.0/8 (as 1000424)
+# The engines' details are in the same metadata: flowints dnst_* / dnsa_*, flowvars
+# dnst_why, dnst_samples, dnsa_verdict ...
+#
+# Rule order: the tag rules set flowbits, and Suricata runs flowbit-setting rules before
+# flowint-only rules. The two engines (1000501, 1000510) therefore also set dnsoff_seen (true on
+# every flow they run on anyway), which puts them back in front of the tag rules that read them.
+#
+# Same files and settings as the alerting rules: the .lua scripts in default-rule-path,
+# security.lua.allow-rules: true on 7.0.3+, eve metadata: yes (default).
+
+# ---- every DNS query on another port -------------------------------------------------------
+alert dns any !53 -> any !53 (msg:"LOCAL DNS-OFFPORT DNS query on a port other than 53 (tag only)"; flow:to_server; dns.query; bsize:>0; flowbits:set,dnsoff_seen; noalert; classtype:protocol-command-decode; sid:1000500; rev:1; metadata:tag DNS_offport, created_at 2026_11_28;)
+
+# ---- tunnels (same Lua scripts as local-dns-tunnel-lua.rules, separate state) --------------
+alert dns any !53 -> any !53 (msg:"LOCAL DNS-OFFPORT tunnel context engine (tag only)"; flow:to_server; flowbits:set,dnsoff_seen; flowint:dnst_order,=,1; lua:dns_tunnel_context.lua; noalert; classtype:bad-unknown; sid:1000501; rev:1; metadata:tag DNS_offport, created_at 2026_11_28;)
+alert dns any !53 -> any !53 (msg:"LOCAL DNS-OFFPORT tunnel HIGH confidence (tag only)"; flow:to_server; dns.query; bsize:>0; flowint:dnst_hi_new,==,1; flowbits:set,dnsoff_tunnel_high; noalert; classtype:bad-unknown; sid:1000502; rev:1; metadata:tag DNS_offport, created_at 2026_11_28;)
+alert dns any !53 -> any !53 (msg:"LOCAL DNS-OFFPORT tunnel MEDIUM confidence (tag only)"; flow:to_server; dns.query; bsize:>0; flowint:dnst_med_new,==,1; flowint:dnst_conf,<,70; flowbits:set,dnsoff_tunnel_medium; noalert; classtype:bad-unknown; sid:1000503; rev:1; metadata:tag DNS_offport, created_at 2026_11_28;)
+alert dns any !53 -> any !53 (msg:"LOCAL DNS-OFFPORT tunnel-like query name (tag only)"; flow:to_server; flowint:dnst_ok,==,1; dns.query; bsize:>24; lua:dns_tunnel_score.lua; flowbits:set,dnsoff_tunnel_name; noalert; classtype:bad-unknown; sid:1000504; rev:1; metadata:tag DNS_offport, created_at 2026_11_28;)
+alert dns any !53 -> any !53 (msg:"LOCAL DNS-OFFPORT many unique subdomains or high volume (tag only)"; flow:to_server; flowint:dnst_ok,==,1; flowint:dnst_conf,>=,40; lua:dns_tunnel_unique.lua; flowbits:set,dnsoff_tunnel_volume; noalert; classtype:bad-unknown; sid:1000505; rev:1; metadata:tag DNS_offport, created_at 2026_11_28;)
+alert dns any !53 -> any !53 (msg:"LOCAL DNS-OFFPORT large binary or encoded answer (tag only)"; flow:to_client; flowint:dnst_ok,==,1; lua:dns_tunnel_response.lua; flowbits:set,dnsoff_tunnel_answer; noalert; classtype:bad-unknown; sid:1000506; rev:1; metadata:tag DNS_offport, created_at 2026_11_28;)
+
+# ---- wire-level anomalies (dns_anomaly.lua, only on flows Suricata parsed as DNS) ----------
+# "alert dns" header: packets of flows Suricata has parsed as DNS, from the very
+# first packet (dns_anomaly.lua itself skips DNS over TCP) (this also works on 6.0, where app-layer-protocol:dns on a UDP rule never matches),
+# so the Lua engine never runs on other UDP traffic.
+alert dns any !53 -> any !53 (msg:"LOCAL DNS-OFFPORT anomaly engine (tag only)"; flowbits:set,dnsoff_seen; flowint:dnsa_order,=,1; lua:dns_anomaly.lua; noalert; classtype:protocol-command-decode; sid:1000510; rev:1; metadata:tag DNS_offport, created_at 2026_11_28;)
+alert dns any !53 -> any !53 (msg:"LOCAL DNS-OFFPORT crafted DNS packet (tag only)"; flowint:dnsa_crafted,>=,40; flowbits:set,dnsoff_crafted; noalert; classtype:protocol-command-decode; sid:1000511; rev:1; metadata:tag DNS_offport, created_at 2026_11_28;)
+alert dns any !53 -> any !53 (msg:"LOCAL DNS-OFFPORT crafted DNS packet, high (tag only)"; flowint:dnsa_crafted,>=,70; flowbits:set,dnsoff_crafted_high; noalert; classtype:protocol-command-decode; sid:1000512; rev:1; metadata:tag DNS_offport, created_at 2026_11_28;)
+alert dns any !53 -> any !53 (msg:"LOCAL DNS-OFFPORT malformed DNS packet (tag only)"; flowint:dnsa_malformed,>=,40; flowbits:set,dnsoff_malformed; noalert; classtype:protocol-command-decode; sid:1000513; rev:1; metadata:tag DNS_offport, created_at 2026_11_28;)
+alert dns any !53 -> any !53 (msg:"LOCAL DNS-OFFPORT malformed DNS packet, high (tag only)"; flowint:dnsa_malformed,>=,70; flowbits:set,dnsoff_malformed_high; noalert; classtype:protocol-command-decode; sid:1000514; rev:1; metadata:tag DNS_offport, created_at 2026_11_28;)
+alert dns any !53 -> any !53 (msg:"LOCAL DNS-OFFPORT suspicious DNS answer (tag only)"; flowint:dnsa_spoof,>=,40; flowbits:set,dnsoff_spoof; noalert; classtype:bad-unknown; sid:1000515; rev:1; metadata:tag DNS_offport, created_at 2026_11_28;)
+alert dns any !53 -> any !53 (msg:"LOCAL DNS-OFFPORT forged DNS answer, high (tag only)"; flowint:dnsa_spoof,>=,70; flowbits:set,dnsoff_spoof_high; noalert; classtype:bad-unknown; sid:1000516; rev:1; metadata:tag DNS_offport, created_at 2026_11_28;)
+alert dns any !53 -> any !53 (msg:"LOCAL DNS-OFFPORT large DNS packet (tag only)"; flowint:dnsa_large,>=,40; flowbits:set,dnsoff_large; noalert; classtype:bad-unknown; sid:1000517; rev:1; metadata:tag DNS_offport, created_at 2026_11_28;)
+alert dns any !53 -> any !53 (msg:"LOCAL DNS-OFFPORT very large or amplified DNS packet, high (tag only)"; flowint:dnsa_large,>=,60; flowbits:set,dnsoff_large_high; noalert; classtype:bad-unknown; sid:1000518; rev:1; metadata:tag DNS_offport, created_at 2026_11_28;)
+alert dns any !53 -> any !53 (msg:"LOCAL DNS-OFFPORT DNS reconnaissance (tag only)"; flowint:dnsa_recon,>=,40; flowbits:set,dnsoff_recon; noalert; classtype:attempted-recon; sid:1000519; rev:1; metadata:tag DNS_offport, created_at 2026_11_28;)
+alert dns any !53 -> any !53 (msg:"LOCAL DNS-OFFPORT DNS server fingerprinting, high (tag only)"; flowint:dnsa_recon,>=,60; flowbits:set,dnsoff_recon_high; noalert; classtype:attempted-recon; sid:1000520; rev:1; metadata:tag DNS_offport, created_at 2026_11_28;)
+
+# ---- spoofed source 0.0.0.0/8 (IPv4 only) --------------------------------------------------
+alert dns 0.0.0.0/8 !53 -> any !53 (msg:"LOCAL DNS-OFFPORT DNS query from spoofed source 0.0.0.0/8 (tag only)"; dsize:>16; byte_test:1,!&,0x80,2; flowbits:set,dnsoff_spoof_0net; noalert; classtype:bad-unknown; sid:1000521; rev:1; metadata:tag DNS_offport, created_at 2026_11_28;)

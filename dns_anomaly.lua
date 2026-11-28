@@ -49,6 +49,9 @@ local TTL_DIFF        = 5      -- ... and the odd packet this far off
 local KEEP_Q          = 8      -- queries / answers remembered per flow
 local MAX_HOSTS       = 20000  -- memory guard per table per thread
 local MAX_PARSE       = 65535
+-- DNS server port (the rule headers decide where the engine runs; any other port is
+-- treated as "no server port" and the side is taken from the DNS QR bit)
+local DNS_PORT = { [53] = true }
 local UNKNOWN_MIN     = 3      -- non-DNS packets of an unknown protocol before 1000457 fires
 
 -- weights (0-100); a family's value is its highest weight, +10 per extra tag (max 100)
@@ -455,7 +458,7 @@ local function judge(p, raw)
         end
         vpn_put(st)
         info.vpn = st
-        info.side = (dp == 53 and sp ~= 53) and "q" or ((sp == 53 and dp ~= 53) and "r" or "?")
+        info.side = (DNS_PORT[dp] and not DNS_PORT[sp]) and "q" or ((DNS_PORT[sp] and not DNS_PORT[dp]) and "r" or "?")
         tag(label)
         return tags, info, ttl
     end
@@ -482,7 +485,7 @@ local function judge(p, raw)
     local aa, tc, ra = floor(flags / 1024) % 2, floor(flags / 512) % 2, floor(flags / 128) % 2
     local z, rcode = floor(flags / 64) % 2, flags % 16
     local side
-    if dp == 53 and sp ~= 53 then side = "q" elseif sp == 53 and dp ~= 53 then side = "r"
+    if DNS_PORT[dp] and not DNS_PORT[sp] then side = "q" elseif DNS_PORT[sp] and not DNS_PORT[dp] then side = "r"
     else side = (qr == 1) and "r" or "q" end
     info.side, info.id = side, id
 
@@ -678,6 +681,8 @@ function match(args)
     local fam = { crafted = 0, malformed = 0, spoof = 0, large = 0, recon = 0, nondns = 0 }
     local cnt = { crafted = 0, malformed = 0, spoof = 0, large = 0, recon = 0, nondns = 0 }
     local vpn, score, vpn_new = 0, 0, 0
+    local _, _, _, ipproto = SCPacketTuple()
+    if ipproto ~= 17 then p = nil end            -- UDP only (the off-port rules also see DNS over TCP)
     if p and #p > 0 then
         local sec = SCPacketTimestamp()
         if sec then now_s = sec end

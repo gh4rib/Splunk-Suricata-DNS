@@ -1,6 +1,9 @@
-# local-dns-tunnel.rules  (rev 3)
+# local-dns-tunnel.rules  (rev 4)
 # Pattern rules for DNS tunnels / DNS VPNs (iodine, dnstt, dnscat2, dns2tcp and tools
 # that reuse the same encodings). Suricata 6 and 7, needs a build with Lua.
+#
+# rev 4: port 53 only. Queries match "-> any 53", answers match "any 53 -> any", so DNS that
+#        Suricata parses on any other port is never inspected by these rules.
 #
 # rev 3: no address groups (any -> any, client = whoever sends the query), and every rule
 # is gated by the verdict of rule 1000200 (dns_tunnel_context.lua in local-dns-tunnel-lua.rules):
@@ -20,21 +23,21 @@
 # Thresholds (low on purpose, so the rules fire): "type both" = one alert per client per
 # 60 s, after "count" matching queries in that window. Raise count if a rule is noisy.
 
-alert dns any any -> any any (msg:"LOCAL DNS TUNNEL two consecutive long encoded labels"; flow:to_server; dns.query; bsize:>81; pcre:"/^[a-zA-Z0-9-]{40,63}[.][a-zA-Z0-9-]{40,63}[.]/"; flowint:dnst_ok,==,1; threshold:type both, track by_src, count 3, seconds 60; classtype:bad-unknown; sid:1000101; rev:3; metadata:tag DNS_tunneling, created_at 2026_10_08, updated_at 2026_11_26;)
+alert dns any any -> any 53 (msg:"LOCAL DNS TUNNEL two consecutive long encoded labels"; flow:to_server; dns.query; bsize:>81; pcre:"/^[a-zA-Z0-9-]{40,63}[.][a-zA-Z0-9-]{40,63}[.]/"; flowint:dnst_ok,==,1; threshold:type both, track by_src, count 3, seconds 60; classtype:bad-unknown; sid:1000101; rev:4; metadata:tag DNS_tunneling, created_at 2026_10_08, updated_at 2026_11_28;)
 
-alert dns any any -> any any (msg:"LOCAL DNS TUNNEL base32 encoded label (iodine/dnstt style)"; flow:to_server; dns.query; bsize:>40; pcre:"/^[a-z2-7]{40,63}[.]/"; flowint:dnst_ok,==,1; threshold:type both, track by_src, count 5, seconds 60; classtype:bad-unknown; sid:1000102; rev:3; metadata:tag DNS_tunneling, created_at 2026_10_08, updated_at 2026_11_26;)
+alert dns any any -> any 53 (msg:"LOCAL DNS TUNNEL base32 encoded label (iodine/dnstt style)"; flow:to_server; dns.query; bsize:>40; pcre:"/^[a-z2-7]{40,63}[.]/"; flowint:dnst_ok,==,1; threshold:type both, track by_src, count 5, seconds 60; classtype:bad-unknown; sid:1000102; rev:4; metadata:tag DNS_tunneling, created_at 2026_10_08, updated_at 2026_11_28;)
 
-alert dns any any -> any any (msg:"LOCAL DNS TUNNEL hex encoded label (dnscat2 style)"; flow:to_server; dns.query; bsize:>40; pcre:"/^[0-9a-f]{40,63}[.]/"; flowint:dnst_ok,==,1; threshold:type both, track by_src, count 5, seconds 60; classtype:bad-unknown; sid:1000103; rev:3; metadata:tag DNS_tunneling, created_at 2026_10_08, updated_at 2026_11_26;)
+alert dns any any -> any 53 (msg:"LOCAL DNS TUNNEL hex encoded label (dnscat2 style)"; flow:to_server; dns.query; bsize:>40; pcre:"/^[0-9a-f]{40,63}[.]/"; flowint:dnst_ok,==,1; threshold:type both, track by_src, count 5, seconds 60; classtype:bad-unknown; sid:1000103; rev:4; metadata:tag DNS_tunneling, created_at 2026_10_08, updated_at 2026_11_28;)
 
 # The base64 character set also contains every base32 and hex character, so the
 # two negated pcre options stop this rule repeating 1000102 and 1000103.
-alert dns any any -> any any (msg:"LOCAL DNS TUNNEL base64 encoded label"; flow:to_server; dns.query; bsize:>40; pcre:"/^[a-zA-Z0-9+\/=]{40,63}[.]/"; pcre:!"/^[a-z2-7]{40,63}[.]/"; pcre:!"/^[0-9a-f]{40,63}[.]/"; flowint:dnst_ok,==,1; threshold:type both, track by_src, count 5, seconds 60; classtype:bad-unknown; sid:1000104; rev:3; metadata:tag DNS_tunneling, created_at 2026_10_08, updated_at 2026_11_26;)
+alert dns any any -> any 53 (msg:"LOCAL DNS TUNNEL base64 encoded label"; flow:to_server; dns.query; bsize:>40; pcre:"/^[a-zA-Z0-9+\/=]{40,63}[.]/"; pcre:!"/^[a-z2-7]{40,63}[.]/"; pcre:!"/^[0-9a-f]{40,63}[.]/"; flowint:dnst_ok,==,1; threshold:type both, track by_src, count 5, seconds 60; classtype:bad-unknown; sid:1000104; rev:4; metadata:tag DNS_tunneling, created_at 2026_10_08, updated_at 2026_11_28;)
 
 # A tunnel has to carry data in the name, so the name is long whatever the encoding.
-alert dns any any -> any any (msg:"LOCAL DNS TUNNEL very long query name, any encoding"; flow:to_server; dns.query; bsize:>150; flowint:dnst_ok,==,1; threshold:type both, track by_src, count 5, seconds 60; classtype:bad-unknown; sid:1000105; rev:3; metadata:tag DNS_tunneling, created_at 2026_10_08, updated_at 2026_11_26;)
+alert dns any any -> any 53 (msg:"LOCAL DNS TUNNEL very long query name, any encoding"; flow:to_server; dns.query; bsize:>150; flowint:dnst_ok,==,1; threshold:type both, track by_src, count 5, seconds 60; classtype:bad-unknown; sid:1000105; rev:4; metadata:tag DNS_tunneling, created_at 2026_10_08, updated_at 2026_11_28;)
 
 # TXT question (type 16, class IN) with a long name. Tested on DNS over UDP only.
-alert dns any any -> any any (msg:"LOCAL DNS TUNNEL TXT query with long name"; flow:to_server; content:"|00 00 10 00 01|"; dns.query; bsize:>100; flowint:dnst_ok,==,1; threshold:type both, track by_src, count 5, seconds 60; classtype:bad-unknown; sid:1000106; rev:3; metadata:tag DNS_tunneling, created_at 2026_10_08, updated_at 2026_11_26;)
+alert dns any any -> any 53 (msg:"LOCAL DNS TUNNEL TXT query with long name"; flow:to_server; content:"|00 00 10 00 01|"; dns.query; bsize:>100; flowint:dnst_ok,==,1; threshold:type both, track by_src, count 5, seconds 60; classtype:bad-unknown; sid:1000106; rev:4; metadata:tag DNS_tunneling, created_at 2026_10_08, updated_at 2026_11_28;)
 
 # NULL question (type 10). Almost never used by normal clients; iodine tries it first.
-alert dns any any -> any any (msg:"LOCAL DNS TUNNEL NULL record query (iodine default)"; flow:to_server; content:"|00 00 0a 00 01|"; dns.query; bsize:>20; flowint:dnst_ok,==,1; threshold:type both, track by_src, count 3, seconds 60; classtype:bad-unknown; sid:1000107; rev:3; metadata:tag DNS_tunneling, created_at 2026_10_08, updated_at 2026_11_26;)
+alert dns any any -> any 53 (msg:"LOCAL DNS TUNNEL NULL record query (iodine default)"; flow:to_server; content:"|00 00 0a 00 01|"; dns.query; bsize:>20; flowint:dnst_ok,==,1; threshold:type both, track by_src, count 3, seconds 60; classtype:bad-unknown; sid:1000107; rev:4; metadata:tag DNS_tunneling, created_at 2026_10_08, updated_at 2026_11_28;)

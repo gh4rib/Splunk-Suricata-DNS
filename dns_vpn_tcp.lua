@@ -29,6 +29,9 @@
 local SCRIPT_NAME = "dns_vpn_tcp.lua"
 
 ---------------------------------------------------------------- settings
+-- DNS server port (the rule headers decide where the engine runs; any other port is
+-- treated as "no server port" and the side is taken from the DNS QR bit)
+local DNS_PORT = { [53] = true }
 local MAX_SERVER_PKTS = 4      -- server payload packets checked for confirmation
 local ENTROPY_MIN_LEN = 48     -- shortest first packet judged as "encrypted"
 local ENTROPY_SHARE   = 0.85   -- entropy >= this share of the maximum possible for its length
@@ -179,7 +182,7 @@ local function run(p)
     local _, sip, dip, _, sp, dp = SCPacketTuple()
     local st = get_state()
     local new, ok_new = 0, 0
-    local to_server = (dp == 53 and sp ~= 53) or (dp == 53 and sp == 53 and (not st or st.cip == sip))
+    local to_server = (DNS_PORT[dp] and not DNS_PORT[sp]) or (DNS_PORT[dp] and DNS_PORT[sp] and (not st or st.cip == sip))
     if not st then
         if to_server then
             -- a 2-byte DNS length sent alone: keep it and decide on the next segment

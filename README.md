@@ -11,6 +11,14 @@ exactly the expected rules and nothing else, with one worker thread and with 4 a
 
 ## What's new in rev 4
 
+- **Port 53 only, every rule.** The tunnel rules used to match DNS that Suricata parsed on any port.
+  Now queries match `-> any 53` and answers match `any 53 -> any`.
+  The anomaly, VPN and spoof rules were already on port 53 only. They are written as `-> any 53`, `any 53 ->`, or `<> any 53`.
+  Tested with Suricata also parsing DNS on port 5300: a tunnel, a WireGuard handshake, a crafted query,
+  a 0.0.0.0/8 query and OpenVPN-TCP on 5300 all stay silent. The rev 3 tunnel rules raised 8 alerts there.
+- **DNS on other ports is tagged, never alerted** (new file local-dns-offport.rules). The same tunnel and
+  anomaly engines run on DNS that Suricata parses on any other port (5300, ...). Instead of alerting, they
+  set `dnsoff_*` flowbits, which show up in the eve DNS and flow events.
 - **VPN on UDP 53**: new IKE/IPsec (1000458) and L2TP (1000459) rules, raw IPv6 in 1000456. Also:
   - a raw IPv4 packet now needs a valid IP header checksum
   - **1000460 CONFIRMED** fires when the server answers the handshake in the same protocol
@@ -30,6 +38,7 @@ exactly the expected rules and nothing else, with one worker thread and with 4 a
 | local-dns-tunnel.rules | rule dir | 1000101-1000106 content rules (rev 3) |
 | local-dns-tunnel-lua.rules | rule dir | 1000200-1000206 Lua tunnel rules (rev 3) |
 | local-dns-anomaly.rules | rule dir | 1000400-1000484 crafted / malformed / spoof / large / recon / VPN (rev 2) |
+| local-dns-offport.rules | rule dir | 1000500-1000521 DNS on ports other than 53: tags only, no alerts (new, optional) |
 | dns_tunnel_context.lua | default-rule-path | context + confidence engine (rule 1000200) |
 | dns_tunnel_score.lua, dns_tunnel_unique.lua, dns_tunnel_response.lua | default-rule-path | unchanged |
 | dns_anomaly.lua | default-rule-path | wire-level UDP DNS + VPN engine (rule 1000400, rev 2) |
@@ -48,6 +57,16 @@ rule-files:
   - local-dns-tunnel.rules
   - local-dns-tunnel-lua.rules
   - local-dns-anomaly.rules
+  - local-dns-offport.rules      # optional: tag DNS seen on other ports
+app-layer:           # only needed for local-dns-offport.rules: the extra ports to parse as DNS
+  protocols:
+    dns:
+      tcp:
+        detection-ports:
+          dp: 53, 5300
+      udp:
+        detection-ports:
+          dp: 53, 5300
 security:            # Suricata 7.0.3 and later only (6.x has no such key)
   lua:
     allow-rules: true
@@ -67,6 +86,8 @@ reads their verdicts. If you disable them, the reader rules stop matching withou
 
 ## Multi-org / many business units
 
+- Every rule inspects port 53 only (client -> 53, or 53 -> client). Traffic on other ports is never inspected,
+  even when Suricata parses it as DNS.
 - No address groups and no `$HOME_NET`. Every rule is `any any`. Client and server roles come from
   port 53 and flow direction, so the rules work the same for every org's IP ranges and resolvers.
 - State is kept per client IP + domain (tunnel) or per client / server IP (anomaly), so one noisy
@@ -247,6 +268,57 @@ evaluates them just for packets from or to 0.0.0.0/8. They cost nothing on norma
 
 1000426 and 1000427 mean the spoofed packets reached a server and it answered them. Look at that server's ACLs and rate limits.
 A 1.0.0.1 client and PTR lookups for 0.0.0.0 names stay silent (tested).
+
+## DNS on other ports - tagged, not alerted (local-dns-offport.rules)
+
+The alerting files only look at port 53. This optional file handles DNS that Suricata parses on any
+other port. Every rule in it is `noalert` and its header is `any !53 -> any !53`, so it never touches
+port-53 traffic. Its engines also keep their own state, so nothing it sees changes a port-53 alert.
+
+Suricata only parses DNS on the ports in `app-layer.protocols.dns.{udp,tcp}.detection-ports` (default: 53).
+List the extra ports there (see Install). Until you do, this file matches nothing and costs nothing (tested).
+Don't add 5353: that port is mDNS, and every mDNS flow on the LAN would be tagged.
+
+| Flowbit | Meaning (same engine as) |
+|---|---|
+| dnsoff_seen | DNS on a port other than 53 |
+| dnsoff_tunnel_high / dnsoff_tunnel_medium | tunnel confidence >= 70 / 45-69 (1000204 / 1000205) |
+| dnsoff_tunnel_name | encoded / high-entropy query name (1000201) |
+| dnsoff_tunnel_volume | many unique subdomains or high volume to one domain (1000202) |
+| dnsoff_tunnel_answer | large binary / encoded answer (1000203) |
+| dnsoff_crafted[_high] | crafted packet, score >= 40 [>= 70] |
+| dnsoff_malformed[_high] | malformed packet, >= 40 [>= 70] |
+| dnsoff_spoof[_high] | suspicious / forged answer, >= 40 [>= 70] |
+| dnsoff_large[_high] | large / amplified, >= 40 [>= 60] |
+| dnsoff_recon[_high] | ANY, CHAOS, sweeps, NXDOMAIN bursts, >= 40 [>= 60] |
+| dnsoff_spoof_0net | DNS query from spoofed source 0.0.0.0/8 |
+
+The flowbits, and the engines' details (dnst_why, dnst_samples, dnsa_verdict ...), are in `metadata` of the
+eve `dns` events and of the `flow` event. Example flow event:
+
+```json
+{"event_type": "flow", "src_ip": "10.96.0.3", "dest_ip": "203.0.113.96", "dest_port": 5300, "app_proto": "dns",
+ "metadata": {"flowbits": ["dnsoff_crafted", "dnsoff_crafted_high", "dnsoff_seen"],
+              "flowvars": [{"dnsa_verdict": "s=70 t=/qd_count/ side=q id=4321 q=a.example.com qt=1 len=50 ttl=64"}]}}
+```
+
+Splunk (one flow event per connection, so this is the cheap place to search):
+
+```
+index=<your suricata index> event_type=flow "metadata.flowbits{}"="dnsoff_*"
+| eval tags=mvfilter(match('metadata.flowbits{}', "^dnsoff_"))
+| stats count dc(src_ip) as clients values(tags) as tags values(dest_port) as ports by dest_ip
+| sort - count
+```
+
+Tested on 5300: a dnstt-like tunnel, normal queries, two-question and padded queries, ANY and version.bind
+queries, two different answers to one query, a 0.0.0.0/8 query and DNS over TCP were all tagged correctly.
+WireGuard on 5300 is not DNS, so it was not tagged. That gave 0 alerts and 0 port-53 flows with dnsoff tags, on 6.0.4 and 7.0.3,
+single and multi-threaded.
+
+Limits:
+- These are tags in logs, not alerts, so nothing reaches the SOC alert queue unless you build a Splunk search on them.
+- The VPN detection is not used here. Off-port VPN traffic is not DNS, so Suricata never parses it as DNS.
 
 ## Tuning (top of each Lua script)
 
